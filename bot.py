@@ -1,7 +1,6 @@
-# bot.py - Kenya's Daily - Kenya Trending
-# Plain text only - No emojis, No diagrams, No tone
-# Tag ONLY famous groups from county, NOT county name
-# BREAKING = tag ALL famous groups
+# bot.py - Kenya's Daily - ALIGNED TAGS
+# Each post = only its own region / politics, NO Google link, NO Google feeds
+# Direct feeds only - real photo or text only
 
 import feedparser, json, os, random, requests, re
 from datetime import datetime
@@ -13,15 +12,14 @@ FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
 
 FEEDS = [
-    "https://news.google.com/rss/search?q=Edwin+Sifuna+OR+ODM+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Geoffrey+Mosiria+OR+Sakaja+OR+Nairobi+County&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Tongaren+OR+Bungoma+OR+Ndalu+ni+Kwetu&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Kitale+OR+Trans+Nzoia+OR+Natembeya&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Breaking+Kenya+OR+Breaking+News+Kenya+OR+Accident+Kenya+OR+Flood+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Trending+Kenya+OR+Viral+Kenya+OR+Breaking+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Ruto+OR+Raila+OR+Sifuna+OR+Gachagua&hl=en-KE&gl=KE&ceid=KE:en",
-    "https://news.google.com/rss/search?q=Kenya+football+OR+Harambee+Stars&hl=en-KE&gl=KE&ceid=KE:en",
+    "https://citizen.digital/feed/",
+    "https://www.standardmedia.co.ke/rss/",
+    "https://nation.africa/kenya/rss",
+    "https://www.tuko.co.ke/rss.xml",
+    "https://www.the-star.co.ke/rss",
+    "https://www.capitalfm.co.ke/news/feed/",
+    "https://kbc.co.ke/feed/",
+    "https://www.pulselive.co.ke/rss",
 ]
 
 def clean_title(t):
@@ -29,14 +27,15 @@ def clean_title(t):
 
 def get_category(title):
     t = title.lower()
-    if any(k in t for k in ["breaking","killed","dies","dead","accident","flood","fire","explosion","collapsed","shooting","attack","hospital","emergency"]): return "breaking"
-    if any(k in t for k in ["sifuna","odm","odinga"]): return "sifuna_odm"
-    if any(k in t for k in ["mosiria","sakaja","nairobi"]): return "nairobi_mosiria"
-    if any(k in t for k in ["tongaren","bungoma","ndalu ni kwetu"]): return "tongaren"
+    if any(k in t for k in ["killed","dies","dead","accident","flood","explosion","collapsed","shooting","attack","emergency","earthquake"]): return "breaking"
+    if title.lower().startswith("breaking:"): return "breaking"
+    if any(k in t for k in ["sifuna","odm","odinga","linda mwananchi"]): return "sifuna_odm"
+    if any(k in t for k in ["gachagua","dcp","wantam"]): return "gachagua"
+    if any(k in t for k in ["mosiria","sakaja","nairobi"]): return "nairobi_politics"
+    if any(k in t for k in ["tongaren","bungoma","ndalu"]): return "bungoma"
     if any(k in t for k in ["kitale","trans nzoia","natembeya"]): return "kitale"
-    if any(k in t for k in ["hack","ecitizen","data leak","cyber","dark web"]): return "cyber"
-    if any(k in t for k in ["gachagua","ruto","raila","election","2027","parliament","president"]): return "politics"
-    if any(k in t for k in ["football","harambee","athletics","marathon"]): return "sports"
+    if any(k in t for k in ["ruto","raila","election","2027","parliament","president"]): return "politics"
+    if any(k in t for k in ["football","harambee","athletics","marathon","gor mahia"]): return "sports"
     if any(k in t for k in ["shilling","fuel","price","economy","tax","m-pesa","bank","jobs"]): return "economy"
     return "general"
 
@@ -62,40 +61,27 @@ def get_real_summary(entry):
     if len(txt) < 40: return ""
     parts = re.split(r'(?<=[.!?])\s+', txt)
     short = " ".join(parts[:2]).strip()
-    if len(short) > 350: short = short[:350].rsplit(" ",1)[0] + "."
+    if len(short) > 320: short = short[:320].rsplit(" ",1)[0] + "."
     return short
 
-def get_real_photo(entry, link):
+def get_real_photo(entry):
     try:
         if entry.get("media_content"):
             for m in entry["media_content"]:
                 u = m.get("url","")
-                if u and u.startswith("http") and "google" not in u.lower() and "logo" not in u.lower() and "picsum" not in u: return u
+                if u.startswith("http") and "google" not in u.lower() and "logo" not in u.lower():
+                    return u
         if entry.get("enclosures"):
             for e in entry["enclosures"]:
                 u = e.get("href","") or e.get("url","")
-                if u and u.startswith("http") and "google" not in u.lower() and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]): return u
+                if u.startswith("http") and "google" not in u.lower() and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]):
+                    return u
+        if entry.get("media_thumbnail"):
+            for m in entry["media_thumbnail"]:
+                u = m.get("url","")
+                if u.startswith("http") and "google" not in u.lower():
+                    return u
     except: pass
-    try:
-        if "news.google.com" in link:
-            r = requests.get(link, timeout=15, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
-            real_link = r.url
-            if "news.google.com" in real_link or "google.com" in real_link: return None
-            link = real_link
-            html = r.text
-        else:
-            r = requests.get(link, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-            html = r.text
-        m = re.search(r'property="og:image"\s+content="([^"]+)"', html) or re.search(r'content="([^"]+)"\s+property="og:image"', html)
-        if m:
-            u = m.group(1)
-            bad = ["logo", "avatar", "google", "icon", "placeholder", "default"]
-            if u.startswith("http") and not any(b in u.lower() for b in bad): return u
-        m2 = re.search(r'name="twitter:image"\s+content="([^"]+)"', html)
-        if m2:
-            u = m2.group(1)
-            if u.startswith("http") and "logo" not in u.lower() and "google" not in u.lower(): return u
-    except Exception as e: print(f"Real photo fetch error: {e}")
     return None
 
 def download_photo(image_url):
@@ -112,87 +98,37 @@ def download_photo(image_url):
         print(f"Download error: {e}")
         return None
 
-COUNTY_GROUPS = {
-    "nairobi": "Nairobi Gossip Club | Nairobi Trending | Nairobi County Updates | #NairobiGossipClub #NairobiTrending #NairobiCountyUpdates #KenyaTrending",
-    "mombasa": "Mombasa County Updates | Pwani Trending | Mombasa Gossip | #MombasaCountyUpdates #PwaniTrending #MombasaGossip #KenyaTrending",
-    "kisumu": "Kisumu Dala | Luo Nation | Kisumu Trending | #KisumuDala #LuoNation #KisumuTrending #KenyaTrending",
-    "nakuru": "Nakuru Trending | Nakuru County Updates | #NakuruTrending #NakuruCountyUpdates #KenyaTrending",
-    "eldoret": "Eldoret Trending | Uasin Gishu Updates | Eldoret Gossip | #EldoretTrending #UasinGishuUpdates #EldoretGossip #KenyaTrending",
-    "uasin gishu": "Eldoret Trending | Uasin Gishu Updates | Eldoret Gossip | #EldoretTrending #UasinGishuUpdates #EldoretGossip #KenyaTrending",
-    "kiambu": "Kiambu Trending | Kiambu County Updates | #KiambuTrending #KiambuCountyUpdates #KenyaTrending",
-    "machakos": "Machakos Trending | Machakos County Updates | #MachakosTrending #MachakosCountyUpdates #KenyaTrending",
-    "kajiado": "Kajiado Trending | Maasai Trending | #KajiadoTrending #MaasaiTrending #KenyaTrending",
-    "meru": "Meru Trending | Meru County Updates | #MeruTrending #MeruCountyUpdates #KenyaTrending",
-    "nyeri": "Nyeri Trending | Nyeri County Updates | #NyeriTrending #NyeriCountyUpdates #KenyaTrending",
-    "kakamega": "Kakamega Trending | Kakamega County Updates | #KakamegaTrending #KakamegaCountyUpdates #KenyaTrending",
-    "bungoma": "Ndalu ni Kwetu | Bungoma Today | Tongaren Ni Kwetu | #NdaluNiKwetu #BungomaToday #TongarenNiKwetu #KenyaTrending",
-    "tongaren": "Ndalu ni Kwetu | Bungoma Today | Tongaren Ni Kwetu | #NdaluNiKwetu #BungomaToday #TongarenNiKwetu #KenyaTrending",
-    "ndalu": "Ndalu ni Kwetu | Bungoma Today | Tongaren Ni Kwetu | #NdaluNiKwetu #BungomaToday #TongarenNiKwetu #KenyaTrending",
-    "kitale": "Kitale Trending | Trans Nzoia Updates | Kitale Gossip | #KitaleTrending #TransNzoiaUpdates #KitaleGossip #KenyaTrending",
-    "trans nzoia": "Kitale Trending | Trans Nzoia Updates | Kitale Gossip | #KitaleTrending #TransNzoiaUpdates #KitaleGossip #KenyaTrending",
-    "kericho": "Kericho Trending | Kericho County Updates | #KerichoTrending #KerichoCountyUpdates #KenyaTrending",
-    "kisii": "Kisii Trending | Gusii Trending | Kisii County Updates | #KisiiTrending #GusiiTrending #KisiiCountyUpdates #KenyaTrending",
-    "migori": "Migori Trending | Migori County Updates | #MigoriTrending #MigoriCountyUpdates #KenyaTrending",
-    "homa bay": "Homa Bay Trending | Homa Bay County Updates | #HomaBayTrending #HomaBayCountyUpdates #KenyaTrending",
-    "siaya": "Siaya Trending | Siaya County Updates | #SiayaTrending #SiayaCountyUpdates #KenyaTrending",
-    "busia": "Busia Trending | Busia County Updates | #BusiaTrending #BusiaCountyUpdates #KenyaTrending",
-    "vihiga": "Vihiga Trending | Vihiga County Updates | #VihigaTrending #VihigaCountyUpdates #KenyaTrending",
-    "bomet": "Bomet Trending | Bomet County Updates | #BometTrending #BometCountyUpdates #KenyaTrending",
-    "nandi": "Nandi Trending | Nandi County Updates | #NandiTrending #NandiCountyUpdates #KenyaTrending",
-    "baringo": "Baringo Trending | Baringo County Updates | #BaringoTrending #BaringoCountyUpdates #KenyaTrending",
-    "elgeyo": "Elgeyo Marakwet Trending | #ElgeyoMarakwetTrending #KenyaTrending",
-    "west pokot": "West Pokot Trending | #WestPokotTrending #KenyaTrending",
-    "turkana": "Turkana Trending | #TurkanaTrending #KenyaTrending",
-    "marsabit": "Marsabit Trending | #MarsabitTrending #KenyaTrending",
-    "isiolo": "Isiolo Trending | #IsioloTrending #KenyaTrending",
-    "mandera": "Mandera Trending | #ManderaTrending #KenyaTrending",
-    "wajir": "Wajir Trending | #WajirTrending #KenyaTrending",
-    "garissa": "Garissa Trending | Garissa County Updates | #GarissaTrending #GarissaCountyUpdates #KenyaTrending",
-    "lamu": "Lamu Trending | #LamuTrending #KenyaTrending",
-    "kilifi": "Kilifi Trending | Kilifi County Updates | #KilifiTrending #KilifiCountyUpdates #KenyaTrending",
-    "kwale": "Kwale Trending | Diani Trending | #KwaleTrending #DianiTrending #KenyaTrending",
-    "taita": "Taita Taveta Trending | #TaitaTavetaTrending #KenyaTrending",
-    "muranga": "Muranga Trending | #MurangaTrending #KenyaTrending",
-    "murang'a": "Muranga Trending | #MurangaTrending #KenyaTrending",
-    "kirinyaga": "Kirinyaga Trending | #KirinyagaTrending #KenyaTrending",
-    "embu": "Embu Trending | #EmbuTrending #KenyaTrending",
-    "tharaka": "Tharaka Nithi Trending | #TharakaNithiTrending #KenyaTrending",
-    "nyandarua": "Nyandarua Trending | #NyandaruaTrending #KenyaTrending",
-    "nyamira": "Nyamira Trending | #NyamiraTrending #KenyaTrending",
-    "narok": "Narok Trending | Maasai Mara Trending | #NarokTrending #MaasaiMaraTrending #KenyaTrending",
-    "laikipia": "Laikipia Trending | #LaikipiaTrending #KenyaTrending",
-    "samburu": "Samburu Trending | #SamburuTrending #KenyaTrending",
-    "makueni": "Makueni Trending | #MakueniTrending #KenyaTrending",
-    "kitui": "Kitui Trending | #KituiTrending #KenyaTrending",
+# ===== ALIGNED TAGS - Each category = its own tags only =====
+ALIGNED_TAGS = {
+    # Sifuna / ODM - your main focus
+    "sifuna_odm": "#Sifuna #ODM #LindaMwananchi #KenyaTrending",
+    # Gachagua
+    "gachagua": "#Gachagua #DCP #Wantam #KenyaTrending",
+    # Nairobi Politics - Mosiria / Sakaja
+    "nairobi_politics": "#NairobiPolitics #Mosiria #Sakaja #KenyaTrending",
+    # Bungoma / Tongaren / Ndalu - your location
+    "bungoma": "#NdaluNiKwetu #Bungoma #TongarenNiKwetu #KenyaTrending",
+    # Kitale / Trans Nzoia
+    "kitale": "#Kitale #TransNzoia #Natembeya #KenyaTrending",
+    # General Politics
+    "politics": "#KenyaPolitics #KenyaTrending #Kenya",
+    # Breaking - aligned to breaking only
+    "breaking": "#BreakingKenya #KenyaTrending #Kenya",
+    # Sports
+    "sports": "#KenyaFootball #HarambeeStars #KenyaTrending",
+    # Economy
+    "economy": "#KenyaEconomy #KenyaTrending #Kenya",
+    # General
+    "general": "#KenyaTrending #Kenya #KenyasDaily",
 }
 
-BREAKING_GROUPS = "Ndalu ni Kwetu | Bungoma Today | Tongaren Ni Kwetu | Nairobi Gossip Club | Nairobi Trending | ODM Updates | Linda Mwananchi | Kitale Trending | Trans Nzoia Updates | Kisumu Dala | Luo Nation | Mombasa County Updates | Pwani Trending | Nakuru Trending | Eldoret Trending | Kiambu Trending | Machakos Trending | Meru Trending | Nyeri Trending | Kakamega Trending | Kisii Trending | Gusii Trending | Migori Trending | Homa Bay Trending | Siaya Trending | Busia Trending | Kenya Politics Updates | Breaking Kenya | #NdaluNiKwetu #BungomaToday #TongarenNiKwetu #NairobiGossipClub #NairobiTrending #ODMUpdates #LindaMwananchi #KitaleTrending #TransNzoiaUpdates #KisumuDala #LuoNation #MombasaCountyUpdates #PwaniTrending #NakuruTrending #EldoretTrending #KiambuTrending #MachakosTrending #MeruTrending #NyeriTrending #KakamegaTrending #KisiiTrending #GusiiTrending #MigoriTrending #HomaBayTrending #SiayaTrending #BusiaTrending #KenyaPoliticsUpdates #BreakingKenya #BreakingNews #KenyaTrending"
-
-def get_groups(title, cat):
-    if cat == "breaking":
-        t = title.lower()
-        for county, groups in COUNTY_GROUPS.items():
-            if county in t:
-                return groups + " | " + BREAKING_GROUPS
-        return BREAKING_GROUPS
-    t = title.lower()
-    for county, groups in COUNTY_GROUPS.items():
-        if county in t:
-            return groups
-    if cat == "sifuna_odm": return "ODM Updates | Linda Mwananchi | Sifuna Updates | #ODMUpdates #LindaMwananchi #SifunaUpdates #KenyaTrending"
-    if cat == "nairobi_mosiria": return COUNTY_GROUPS["nairobi"]
-    if cat == "tongaren": return COUNTY_GROUPS["bungoma"]
-    if cat == "kitale": return COUNTY_GROUPS["kitale"]
-    if cat == "politics": return "Kenya Politics Updates | 2027 Updates | #KenyaPoliticsUpdates #KenyaTrending"
-    if cat == "sports": return "Harambee Stars Updates | Kenya Football Trending | #HarambeeStarsUpdates #KenyaFootballTrending #KenyaTrending"
-    if cat == "economy": return "Kenya Economy Updates | #KenyaEconomyUpdates #KenyaTrending"
-    if cat == "cyber": return "eCitizen Updates | Cyber Kenya | #ECitizenUpdates #CyberKenya #KenyaTrending"
-    return "Kenya's Daily | Kenya Trending Updates | #KenyasDaily #KenyaTrendingUpdates #KenyaTrending"
+def get_tags(title, cat):
+    return ALIGNED_TAGS.get(cat, "#KenyaTrending #Kenya #KenyasDaily")
 
 def make_caption(entry, cat):
     h = clean_title(entry.title)
     summary = get_real_summary(entry)
-    tags = get_groups(entry.title, cat)
+    tags = get_tags(entry.title, cat)
     header = "BREAKING NEWS | Kenya Trending" if cat == "breaking" else "Kenya Trending"
     if summary:
         return f"{header}\n\n{h}\n\n{summary}\n\n{tags}"
@@ -209,9 +145,10 @@ def post_photo(photo_path, caption):
         return "id" in j and "error" not in j
     except: return False
 
-def post_text(caption, link):
+def post_text(caption):
+    # NO LINK - no Google link
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed",
-        data={"message": caption, "link": link, "access_token": FB_TOKEN}, timeout=60)
+        data={"message": caption, "access_token": FB_TOKEN}, timeout=60)
     print("FB Text result:", r.text[:500])
     try:
         j = r.json()
@@ -232,9 +169,11 @@ def main():
         for e in feed.entries[:5]:
             title=e.title; link=e.link
             if title.lower() in seen or link in seen_links: continue
+            if "google" in link.lower():
+                continue
             cat=get_category(title)
             caption=make_caption(e, cat)
-            real_url = get_real_photo(e, link)
+            real_url = get_real_photo(e)
             ok=False
             used_photo=None
             if real_url:
@@ -243,13 +182,13 @@ def main():
                     ok=post_photo(local, caption)
                     used_photo=local
             if not ok and not real_url:
-                ok=post_text(caption, link)
+                ok=post_text(caption)
             if ok:
-                print(f"POSTED {'WITH REAL PHOTO' if used_photo else 'TEXT ONLY'}: {title}")
+                print(f"POSTED {'WITH REAL PHOTO' if used_photo else 'TEXT ONLY NO LINK'}: {title}")
                 existing.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"twisted_image":used_photo or "","status":"posted"})
                 posted+=1
             else:
-                print(f"FAILED / SKIPPED FAKE PHOTO: {title}")
+                print(f"FAILED: {title}")
             seen.add(title.lower()); seen_links.add(link)
             if posted>=3: break
         if posted>=3: break

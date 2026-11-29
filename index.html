@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kenya Daily - Dashboard</title>
+<style>
+body{font-family:system-ui;background:#0f172a;color:white;padding:20px}
+.card{background:#1e293b;padding:15px;border-radius:12px;margin:10px 0}
+button{background:#22c55e;color:white;border:0;padding:10px 18px;border-radius:8px;font-size:16px;margin-right:8px}
+.deny{background:#ef4444}
+textarea{width:100%;height:120px;border-radius:8px;padding:10px}
+</style></head><body>
+<h1>🇰🇪 Kenya Daily - Approve Posts</h1>
+<p id="status">Loading drafts...</p>
+<div id="list"></div>
+<script>
+fetch('drafts.json').then(r=>r.json()).then(drafts=>{
+ document.getElementById('status').innerText = drafts.length + " drafts found";
+ document.getElementById('list').innerHTML = drafts.map((d,i)=>`
+  <div class="card">
+   <b>${d.date}</b><br><b>${d.title}</b><br>
+   <a href="${d.link}" target="_blank" style="color:#60a5fa">Source</a>
+   <p>Status: ${d.status}</p>
+   <textarea id="t${i}">${d.facebook}</textarea><br><br>
+   <button onclick="copyText(${i})">Copy for Facebook</button>
+   <button class="deny" onclick="alert('To reject: Delete this draft from drafts.json')">Reject</button>
+  </div>`).join('');
+});
+function copyText(i){navigator.clipboard.writeText(document.getElementById('t'+i).value); alert('Copied! Paste to Facebook');}
+</script></body></html>

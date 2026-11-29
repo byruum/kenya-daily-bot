@@ -1,4 +1,4 @@
-# post.py - Kenya's Daily - Posts Twisted Photo + Caption
+# post.py - Kenya's Daily - FULL CODE - FIXED VERSION
 # Fixes: 1) Posts PHOTO not just text  2) Only marks posted if Facebook REALLY succeeds
 
 import requests
@@ -9,6 +9,9 @@ import json
 token = os.getenv("FB_PAGE_TOKEN") or os.getenv("PAGE_ACCESS_TOKEN")
 page_id = os.getenv("FB_PAGE_ID") or os.getenv("PAGE_ID")
 ig_id = os.getenv("IG_USER_ID")
+
+print(f"DEBUG Using Page ID: {page_id}")
+print(f"DEBUG Token starts with: {str(token)[:10] if token else 'NONE'}")
 
 with open("drafts.json") as f:
     drafts = json.load(f)
@@ -23,8 +26,9 @@ for d in drafts:
         caption = d['facebook'] + "\n\nSource: " + d['link']
         fb_success = False
 
-        # ===== 1. FACEBOOK - Try TWISTED PHOTO first (caption + logo = monetizable) =====
+        # ===== 1. FACEBOOK - Try TWISTED PHOTO first =====
         twisted = d.get('twisted_image')
+        print(f"DEBUG twisted: {twisted} exists={os.path.exists(twisted) if twisted else False}")
         if twisted and os.path.exists(twisted):
             print(f"Posting twisted photo: {twisted}")
             try:
@@ -36,14 +40,18 @@ for d in drafts:
                         timeout=60
                     )
                 print("FB Photo:", fb.text)
-                if "id" in fb.json():
+                j = fb.json()
+                # *** FIXED LINE 1 ***
+                if "id" in j and "error" not in j:
                     fb_success = True
                 else:
                     print("FB Photo failed, trying link post as fallback")
             except Exception as e:
                 print(f"FB Photo Error: {e}")
+        else:
+            print("No twisted file, using link post")
 
-        # ===== 2. FACEBOOK - Fallback: Link post if no photo / photo failed =====
+        # ===== 2. FACEBOOK - Fallback: Link post =====
         if not fb_success:
             fb = requests.post(
                 f"https://graph.facebook.com/v19.0/{page_id}/feed",
@@ -51,11 +59,12 @@ for d in drafts:
                 timeout=30
             )
             print("FB Link:", fb.text)
-            if "id" in fb.json():
+            j = fb.json()
+            # *** FIXED LINE 2 ***
+            if "id" in j and "error" not in j:
                 fb_success = True
 
-        # ===== 3. INSTAGRAM - Needs a PUBLIC image_url, not local file =====
-        # Instagram cannot use local twisted file, so we use image_url (public)
+        # ===== 3. INSTAGRAM =====
         if d.get('image_url'):
             try:
                 ig_create = requests.post(
@@ -64,11 +73,11 @@ for d in drafts:
                     timeout=30
                 )
                 print("IG Create:", ig_create.text)
-                container_id = ig_create.json().get('id')
-                if container_id:
+                cj = ig_create.json()
+                if "id" in cj and "error" not in cj:
                     ig_pub = requests.post(
                         f"https://graph.facebook.com/v19.0/{ig_id}/media_publish",
-                        data={"creation_id": container_id, "access_token": token},
+                        data={"creation_id": cj['id'], "access_token": token},
                         timeout=30
                     )
                     print("IG Publish:", ig_pub.text)
@@ -84,8 +93,7 @@ for d in drafts:
             d['status'] = 'posted'
             print("SUCCESS - Marked as posted")
         else:
-            print("FAILED - Keeping as approved so it retries next run, NOT marking posted")
-            # Keep as approved, do NOT change to posted
+            print("FAILED - Keeping as approved, NOT marking posted")
 
         break
 

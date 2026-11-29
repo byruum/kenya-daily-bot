@@ -1,0 +1,25 @@
+name: Kenya Daily Bot
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python bot.py
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      - run: |
+          git config user.name "Kenya Daily Bot"
+          git config user.email "bot@kenyadaily.com"
+          git add drafts.json
+          git commit -m "New draft" || echo "No changes"
+          git push

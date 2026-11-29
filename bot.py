@@ -1,4 +1,5 @@
 # bot.py - Kenya's Daily - Kenya Trending
+# Plain text only - No emojis, No diagrams, No tone
 # Tag ONLY famous groups from county, NOT county name
 # BREAKING = tag ALL famous groups
 
@@ -52,12 +53,9 @@ def get_real_summary(entry):
     txt = clean_text(raw)
     if len(txt) < 40: return ""
     h = clean_title(entry.title)
-    # Google News puts headline + source inside summary - remove it
     if txt.startswith(h):
         txt = txt[len(h):].strip()
-    # Remove source like "The Star, Kenya" ANYWHERE, not just end
     txt = re.sub(r'\s*(The Star, Kenya|The Star|Daily Nation|Citizen Digital|BBC|Pulse Kenya|The Standard|KNA|Tuko|Capital FM|KBC)\s*', ' ', txt).strip()
-    # If still starts with headline words, cut first sentence
     if txt[:40].lower() in h.lower() or h[:40].lower() in txt.lower():
         parts = re.split(r'(?<=[.!?])\s+', txt)
         if len(parts) > 1: txt = " ".join(parts[1:]).strip()
@@ -114,7 +112,6 @@ def download_photo(image_url):
         print(f"Download error: {e}")
         return None
 
-# ===== FAMOUS GROUPS ONLY - NOT county name =====
 COUNTY_GROUPS = {
     "nairobi": "Nairobi Gossip Club | Nairobi Trending | Nairobi County Updates | #NairobiGossipClub #NairobiTrending #NairobiCountyUpdates #KenyaTrending",
     "mombasa": "Mombasa County Updates | Pwani Trending | Mombasa Gossip | #MombasaCountyUpdates #PwaniTrending #MombasaGossip #KenyaTrending",
@@ -196,7 +193,7 @@ def make_caption(entry, cat):
     h = clean_title(entry.title)
     summary = get_real_summary(entry)
     tags = get_groups(entry.title, cat)
-    header = "🚨 BREAKING NEWS | 🇰🇪 Kenya Trending" if cat == "breaking" else "🇰🇪 Kenya Trending"
+    header = "BREAKING NEWS | Kenya Trending" if cat == "breaking" else "Kenya Trending"
     if summary:
         return f"{header}\n\n{h}\n\n{summary}\n\n{tags}"
     else:

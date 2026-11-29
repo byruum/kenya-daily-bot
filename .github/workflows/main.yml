@@ -1,10 +1,13 @@
 name: Kenya Daily Bot
+
 on:
   schedule:
-    - cron: '0 4 * * *'
+    - cron: '0 4,10,17 * * *'
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
@@ -13,11 +16,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -r requirements.txt
+      - run: pip install requests feedparser
       - run: python bot.py
+      - run: python post.py
+        env:
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
       - run: |
           git config user.name "Kenya Daily Bot"
           git config user.email "bot@kenyadaily.com"
           git add drafts.json
-          git commit -m "New draft" || echo "No changes"
+          git commit -m "New draft / posted" || echo "No changes"
           git push

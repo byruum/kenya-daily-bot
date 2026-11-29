@@ -1,6 +1,6 @@
-# bot.py - Kenya's Daily - ONE FILE - CLEAN PHOTO + LOUD MORAL
-# No diagrams, no signs, no text on photo. Photo is clean real photo only.
-# Group: Ndalu ni Kwetu only
+# bot.py - Kenya's Daily - CLEAN PHOTO + LOUD MORAL
+# No diagrams, no signs, no text on photo
+# Group: Ndalu ni Kwetu only - No Andalusia
 
 import feedparser, json, os, random, requests, urllib.parse
 from datetime import datetime
@@ -8,7 +8,6 @@ from io import BytesIO
 from PIL import Image
 
 os.makedirs("images", exist_ok=True)
-
 FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
 
@@ -49,7 +48,6 @@ def get_photo(query):
     return f"https://picsum.photos/1080/1080?random={random.randint(1,10000)}"
 
 def clean_photo(image_url):
-    # CLEAN ONLY - no drawing, no diagrams, no signs, no text on photo
     try:
         r = requests.get(image_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
         img = Image.open(BytesIO(r.content)).convert("RGB").resize((1080,1080))

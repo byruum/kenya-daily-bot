@@ -1,4 +1,4 @@
-import feedparser, requests, os, json, datetime
+import feedparser, json, datetime
 
 feeds = [
   "https://news.google.com/rss/search?q=Kenya&hl=en-KE&gl=KE&ceid=KE:en",
@@ -20,33 +20,23 @@ if not all_news:
 top = all_news[0]
 print("Top news:", top['title'])
 
-groq_key = os.getenv("GROQ_API_KEY")
-prompt = f"""
-You are Kenya Daily, a Kenyan news page.
-Write a post about: {top['title']}
-Rules:
-- Start with a strong hook question
-- Use simple Kenyan English + a little Swahili
-- 3 short facts, do NOT invent facts
-- End with: 'What do you think? Comment YES or NO'
-- Add 5 hashtags for Kenya
-- Under 100 words, convincing and interactive
-"""
+post_text = f"""🇰🇪 BREAKING: {top['title']}
 
-res = requests.post("https://api.groq.com/openai/v1/chat/completions",
-  headers={"Authorization": f"Bearer {groq_key}"},
-  json={"model": "llama-3.3-70b-versatile", "messages": [{"role": "user", "content": prompt}]},
-  timeout=60)
+What do you think about this? Is this good news or bad news for Kenya?
 
-post_text = res.json()['choices'][0]['message']['content']
+Tell us in comments - Comment YES if you agree, NO if you disagree 👇
+
+Follow Kenya Daily for news at 8pm every day!
+
+#KenyaDaily #Kenya #TrendingKenya #Nairobi #Kenyans"""
 
 draft = {
   "date": str(datetime.datetime.now()),
   "title": top['title'],
   "link": top['link'],
   "facebook": post_text,
-  "instagram": post_text + "\n\n#KenyaDaily #Kenya #TrendingKenya",
-  "tiktok_script": f"Hook: {top['title']}? Did you know this? What do you think? Comment YES or NO",
+  "instagram": post_text,
+  "tiktok_script": f"Hook: {top['title']}? What do you think? Comment YES or NO",
   "status": "pending"
 }
 

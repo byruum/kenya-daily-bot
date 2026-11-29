@@ -15,8 +15,6 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python bot.py
-        env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       - run: |
           git config user.name "Kenya Daily Bot"
           git config user.email "bot@kenyadaily.com"

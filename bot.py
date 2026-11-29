@@ -1,12 +1,10 @@
-# bot.py - Kenya's Daily - ONE CODE - Monetization Safe
-# Topics: Sifuna/ODM, Nairobi/Mosiria, Tongaren, Kitale, Trending/Sensational
-# Twist: Adds headline + logo on photo = YOUR original content
+# bot.py - Kenya's Daily - ONE CODE - Photo with Caption + Logo Text
+# No arrows, no diagrams - ONLY text on photo for monetization
 
 import feedparser
 import json
 import os
 import random
-import re
 import requests
 import urllib.parse
 from datetime import datetime
@@ -20,19 +18,12 @@ except:
 
 os.makedirs("images", exist_ok=True)
 
-# ===== 1. FEEDS - YOUR 5 PILLARS =====
 FEEDS = [
-    # Sifuna & ODM
     "https://news.google.com/rss/search?q=Edwin+Sifuna+OR+ODM+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    # Nairobi County / Mosiria
     "https://news.google.com/rss/search?q=Geoffrey+Mosiria+OR+Sakaja+OR+Nairobi+County&hl=en-KE&gl=KE&ceid=KE:en",
-    # Tongaren
     "https://news.google.com/rss/search?q=Tongaren+OR+Tongaren+constituency+OR+Bungoma&hl=en-KE&gl=KE&ceid=KE:en",
-    # Kitale
     "https://news.google.com/rss/search?q=Kitale+OR+Trans+Nzoia+OR+Natembeya&hl=en-KE&gl=KE&ceid=KE:en",
-    # Trending / Sensational
     "https://news.google.com/rss/search?q=Trending+Kenya+OR+Viral+Kenya+OR+Breaking+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
-    # General Kenya backup
     "https://news.google.com/rss/search?q=Kenya&hl=en-KE&gl=KE&ceid=KE:en",
     "https://news.google.com/rss/search?q=Ruto+OR+Raila+OR+Sifuna+OR+Gachagua&hl=en-KE&gl=KE&ceid=KE:en",
     "https://news.google.com/rss/search?q=Kenya+football+OR+Harambee+Stars+OR+Kenya+athletics&hl=en-KE&gl=KE&ceid=KE:en",
@@ -69,7 +60,6 @@ def get_category(title):
         return "trending"
     return "general"
 
-# ===== 2. GET LEGAL PHOTO - Openverse (Free, Monetization-Safe) =====
 def get_legal_photo(query):
     try:
         url = f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(query)}&page_size=3&license_type=commercial"
@@ -81,7 +71,7 @@ def get_legal_photo(query):
         print(f"Photo error: {e}")
     return f"https://picsum.photos/1080/1080?random={random.randint(1,1000)}"
 
-# ===== 3. THE TWIST - Headline + Logo on Photo =====
+# ===== PHOTO WITH CAPTION + LOGO TEXT ONLY - NO DIAGRAMS =====
 def twist_image(image_url, headline, category_label):
     if not HAS_PIL:
         return None
@@ -89,37 +79,42 @@ def twist_image(image_url, headline, category_label):
         r = requests.get(image_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
         img = Image.open(BytesIO(r.content)).convert("RGB")
         img = img.resize((1080, 1080))
+        # Only a dark fade at bottom so caption text is readable - no diagrams
         overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay, "RGBA")
-        draw.rectangle([0, 750, 1080, 1080], fill=(0, 0, 0, 170))
-        draw.rectangle([0, 0, 1080, 90], fill=(255, 204, 0, 255))
+        draw.rectangle([0, 780, 1080, 1080], fill=(0, 0, 0, 160))
+        draw.rectangle([0, 0, 1080, 85], fill=(255, 204, 0, 255))
         img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
         draw = ImageDraw.Draw(img)
         try:
-            font_big = ImageFont.truetype("arial.ttf", 58)
-            font_small = ImageFont.truetype("arial.ttf", 36)
-            font_logo = ImageFont.truetype("arial.ttf", 42)
+            font_big = ImageFont.truetype("arial.ttf", 52)
+            font_small = ImageFont.truetype("arial.ttf", 34)
+            font_logo = ImageFont.truetype("arial.ttf", 40)
         except:
             font_big = ImageFont.load_default()
             font_small = ImageFont.load_default()
             font_logo = ImageFont.load_default()
-        draw.text((30, 18), "KENYA'S DAILY  •  BREAKING", fill=(0, 0, 0), font=font_logo)
-        draw.text((30, 780), category_label, fill=(255, 204, 0), font=font_small)
+        # LOGO TEXT - Top
+        draw.text((30, 18), "KENYA'S DAILY", fill=(0, 0, 0), font=font_logo)
+        # CATEGORY TEXT
+        draw.text((30, 800), category_label, fill=(255, 204, 0), font=font_small)
+        # CAPTION TEXT - Headline, wrapped, max 3 lines
         words = headline.split()
         lines, line = [], ""
         for w in words:
-            if len(line + " " + w) > 28:
+            if len(line + " " + w) > 30:
                 lines.append(line)
                 line = w
             else:
                 line = (line + " " + w).strip()
         if line:
             lines.append(line)
-        y = 830
+        y = 845
         for l in lines[:3]:
             draw.text((30, y), l.upper(), fill=(255, 255, 255), font=font_big)
-            y += 70
-        draw.text((30, 1020), "Follow @ KENYA'S DAILY", fill=(255, 255, 255), font=font_small)
+            y += 68
+        # Small logo text bottom
+        draw.text((30, 1025), "Follow @ KENYA'S DAILY", fill=(255, 255, 255), font=font_small)
         filename = f"images/twisted_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{random.randint(100,999)}.jpg"
         img.save(filename, "JPEG", quality=88)
         print(f"Twisted: {filename}")
@@ -132,8 +127,6 @@ def make_post(title, link, source):
     headline = clean_title(title)
     today = datetime.now().strftime("%d %B %Y")
     cat = get_category(title)
-
-    # Category labels for image + hashtags
     labels = {
         "sifuna_odm": "SIFUNA & ODM",
         "nairobi_mosiria": "NAIROBI / MOSIRIA",
@@ -149,8 +142,6 @@ def make_post(title, link, source):
         "general": "KENYA NEWS"
     }
     label = labels.get(cat, "KENYA NEWS")
-
-    # MY TAKE - This makes it ORIGINAL / monetizable
     takes = {
         "sifuna_odm": "MY TAKE: Sifuna is saying what others fear to say inside ODM. Is he brave or is he finished? ",
         "nairobi_mosiria": "MY TAKE: Mosiria does not rest. Nairobi people see him on the ground every day. Is Nairobi changing for the better? ",
@@ -323,11 +314,9 @@ def main():
                 existing = json.load(f)
         except:
             existing = []
-
     seen_titles = {d.get("title", "").lower() for d in existing}
     seen_links = {d.get("link", "") for d in existing}
     new_count = 0
-
     for feed_url in FEEDS:
         feed = feedparser.parse(feed_url)
         for entry in feed.entries[:5]:
@@ -337,11 +326,8 @@ def main():
             if title.lower() in seen_titles or link in seen_links:
                 continue
             facebook, instagram, tiktok, cat, label = make_post(title, link, source)
-
-            # Photo + Twist
             photo_url = get_legal_photo(clean_title(title))
             twisted = twist_image(photo_url, clean_title(title), label)
-
             existing.append({
                 "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "title": title,
@@ -351,7 +337,6 @@ def main():
                 "facebook": facebook,
                 "instagram": instagram,
                 "tiktok_script": tiktok,
-                # For post.py - it will use facebook as caption + twisted image
                 "caption": facebook,
                 "image_url": photo_url,
                 "twisted_image": twisted,
@@ -364,7 +349,6 @@ def main():
                 break
         if new_count >= 3:
             break
-
     with open("drafts.json", "w") as f:
         json.dump(existing, f, indent=2)
     print(f"Added {new_count} new drafts")

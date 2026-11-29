@@ -1,10 +1,15 @@
+# reply.py - Kenya's Daily - Auto Reply to Comments - ONE CODE
 import requests, os
 
 token = os.getenv("FB_PAGE_TOKEN")
 page_id = os.getenv("FB_PAGE_ID")
 
 url = f"https://graph.facebook.com/v19.0/{page_id}/feed?fields=comments{{message,from}}&access_token={token}"
-comments = requests.get(url).json()
+try:
+    comments = requests.get(url, timeout=30).json()
+except Exception as e:
+    print(f"Error: {e}")
+    comments = {}
 
 for post in comments.get('data', []):
     for c in post.get('comments', {}).get('data', []):
@@ -22,3 +27,4 @@ for post in comments.get('data', []):
             r = requests.post(f"https://graph.facebook.com/v19.0/{comment_id}/comments",
                 data={"message": reply, "access_token": token})
             print("Replied to", comment_id, r.text)
+print("Reply bot done")

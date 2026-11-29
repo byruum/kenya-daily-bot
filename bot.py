@@ -1,6 +1,6 @@
 # bot.py - Kenya's Daily - REAL NEWS ONLY
-# - Real photo from article only, if no real photo = text only, NO fake photo
-# - No repetitive templates, use real summary from news
+# - Real photo from article only, if no real photo = text only, NO fake photo, NO Google logo
+# - No headline repeated, no source inside caption
 # - No interactive lines, no questions, just news
 # - Tag related groups per story
 
@@ -45,49 +45,69 @@ def clean_text(html):
     txt = re.sub(r'<[^>]+>', ' ', html)
     txt = re.sub(r'&nbsp;|&amp;|&quot;|&#39;', ' ', txt)
     txt = re.sub(r'\s+', ' ', txt).strip()
-    # Remove Google News junk
     txt = txt.replace("Read more", "").strip()
     return txt
 
 def get_real_summary(entry):
-    # Use REAL summary from feed - each story is different, no repetition
     raw = entry.get("summary", "") or entry.get("description", "")
     txt = clean_text(raw)
     if len(txt) < 40:
         return ""
-    # Keep first 2 sentences only - short, news style
+    h = clean_title(entry.title)
+    # Google News puts headline + source inside summary - remove it
+    if txt.startswith(h):
+        txt = txt[len(h):].strip()
+    # Remove trailing source like "The Star, Kenya" at end
+    txt = re.sub(r'\s+(The Star|Daily Nation|Citizen Digital|BBC|Pulse Kenya|The Standard|KNA|Tuko|Capital FM|KBC)[, ]?.*$', '', txt).strip()
+    # If summary still starts with headline words, cut first sentence if it duplicates headline
+    if txt[:40].lower() in h.lower() or h[:40].lower() in txt.lower():
+        parts = re.split(r'(?<=[.!?])\s+', txt)
+        if len(parts) > 1:
+            txt = " ".join(parts[1:]).strip()
+    if len(txt) < 40:
+        return ""
     parts = re.split(r'(?<=[.!?])\s+', txt)
     short = " ".join(parts[:2]).strip()
     if len(short) > 350: short = short[:350].rsplit(" ",1)[0] + "."
     return short
 
 def get_real_photo(entry, link):
-    # 1. Try image inside RSS feed itself
+    # 1. Try image inside RSS feed itself - skip Google logo
     try:
         if entry.get("media_content"):
             for m in entry["media_content"]:
                 u = m.get("url","")
-                if u and u.startswith("http") and "picsum" not in u: return u
+                if u and u.startswith("http") and "google" not in u.lower() and "logo" not in u.lower() and "picsum" not in u: return u
         if entry.get("enclosures"):
             for e in entry["enclosures"]:
                 u = e.get("href","") or e.get("url","")
-                if u and u.startswith("http") and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]): return u
-        if entry.get("media_thumbnail"):
-            u = entry["media_thumbnail"][0].get("url","")
-            if u and u.startswith("http"): return u
+                if u and u.startswith("http") and "google" not in u.lower() and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]): return u
     except: pass
-    # 2. Try og:image from the real article page
+    # 2. Google News link is a redirect - resolve to REAL article first
     try:
-        r = requests.get(link, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-        html = r.text
+        if "news.google.com" in link:
+            r = requests.get(link, timeout=15, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
+            real_link = r.url
+            if "news.google.com" in real_link or "google.com" in real_link:
+                return None
+            link = real_link
+            html = r.text
+        else:
+            r = requests.get(link, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            html = r.text
         m = re.search(r'property="og:image"\s+content="([^"]+)"', html) or re.search(r'content="([^"]+)"\s+property="og:image"', html)
         if m:
             u = m.group(1)
-            if u.startswith("http") and "logo" not in u.lower() and "avatar" not in u.lower(): return u
+            bad = ["logo", "avatar", "google", "icon", "placeholder", "default"]
+            if u.startswith("http") and not any(b in u.lower() for b in bad):
+                return u
         m2 = re.search(r'name="twitter:image"\s+content="([^"]+)"', html)
-        if m2: return m2.group(1)
+        if m2:
+            u = m2.group(1)
+            if u.startswith("http") and "logo" not in u.lower() and "google" not in u.lower():
+                return u
     except Exception as e: print(f"Real photo fetch error: {e}")
-    # 3. NO photo = return None, we will post TEXT ONLY. Never fake photo.
+    # 3. NO real photo = None, post TEXT ONLY. Never Google logo, never fake photo.
     return None
 
 def download_photo(image_url):
@@ -95,7 +115,6 @@ def download_photo(image_url):
         r = requests.get(image_url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
         if len(r.content) < 5000: return None
         img = Image.open(BytesIO(r.content)).convert("RGB")
-        # Keep original ratio, just resize max 1080 wide, no drawing, no text
         w, h = img.size
         if w > 1080:
             img = img.resize((1080, int(h*1080/w)))
@@ -106,7 +125,6 @@ def download_photo(image_url):
         print(f"Download error: {e}")
         return None
 
-# GROUP TAGS - Related groups only, for viral, no interactive lines
 GROUP_TAGS = {
     "tongaren": "Ndalu ni Kwetu | Tongaren | Bungoma | #NdaluNiKwetu #Tongaren #Bungoma #TongarenNiKwetu",
     "sifuna_odm": "ODM | Sifuna | Linda Mwananchi | #Sifuna #ODM #LindaMwananchi #KenyaPolitics",
@@ -124,7 +142,7 @@ def make_caption(entry, cat):
     h = clean_title(entry.title)
     summary = get_real_summary(entry)
     tags = GROUP_TAGS.get(cat, GROUP_TAGS["general"])
-    # NEWS ONLY - headline + real summary + tags. No questions, no MORAL repetition, no Tag a person.
+    # NEWS ONLY - headline + real summary + tags. No questions, no MORAL repetition.
     if summary:
         return f"{h}\n\n{summary}\n\n{tags}\n\nKenya's Daily"
     else:
@@ -141,7 +159,6 @@ def post_photo(photo_path, caption):
     except: return False
 
 def post_text(caption, link):
-    # Text + link post when no real photo - better than fake photo
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed",
         data={"message": caption, "link": link, "access_token": FB_TOKEN}, timeout=60)
     print("FB Text result:", r.text[:500])
@@ -166,7 +183,6 @@ def main():
             if title.lower() in seen or link in seen_links: continue
             cat=get_category(title)
             caption=make_caption(e, cat)
-            # REAL photo only
             real_url = get_real_photo(e, link)
             ok=False
             used_photo=None
@@ -176,7 +192,6 @@ def main():
                     ok=post_photo(local, caption)
                     used_photo=local
             if not ok and not real_url:
-                # No real photo -> text only, NO fake image
                 ok=post_text(caption, link)
             if ok:
                 print(f"POSTED {'WITH REAL PHOTO' if used_photo else 'TEXT ONLY'}: {title}")

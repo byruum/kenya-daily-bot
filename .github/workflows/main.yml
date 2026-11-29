@@ -26,7 +26,7 @@ jobs:
       - run: |
           git config user.name "Kenya Daily Bot"
           git config user.email "bot@kenyadaily.com"
-          git pull --rebase
           git add drafts.json
+          git pull --rebase --autostash
           git commit -m "New draft / posted" || echo "No changes"
           git push

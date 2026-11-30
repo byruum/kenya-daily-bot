@@ -17,18 +17,25 @@ jobs:
         with:
           python-version: '3.11'
 
-      - run: pip install feedparser requests Pillow
+      # KDaily - Needed to burn KDaily text into videos for monetization
+      - name: Install ffmpeg for KDaily video watermark
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - run: python bot.py
+      - name: Install Python deps
+        run: pip install feedparser requests Pillow
+
+      - name: Run KDaily Bot V2.1
+        run: python bot.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
 
-      - name: Save drafts.json
+      - name: Save drafts.json + images + videos
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
           git pull --rebase origin main || true
-          git add drafts.json images/ || true
-          git commit -m "Update drafts.json" || echo "Nothing to commit"
+          git add drafts.json images/ videos/ ads.json || true
+          git commit -m "Update KDaily V2.1 drafts" || echo "Nothing to commit"
           git push origin main || git push --force-with-lease origin main

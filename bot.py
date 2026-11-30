@@ -1,6 +1,5 @@
-# bot.py - Kenya's Daily - ALIGNED TAGS
-# Each post = only its own region / politics, NO Google link, NO Google feeds
-# Direct feeds only - real photo or text only
+# bot.py - Kenya's Daily - ONE CODE - FINAL
+# Aligned tags, Direct feeds only, NO Google link, NO picsum, NO KBC junk, NO fake summary
 
 import feedparser, json, os, random, requests, re
 from datetime import datetime
@@ -50,7 +49,12 @@ def clean_text(html):
 def get_real_summary(entry):
     raw = entry.get("summary", "") or entry.get("description", "")
     txt = clean_text(raw)
-    if len(txt) < 40: return ""
+    if len(txt) < 60: return ""
+    # KBC JUNK FIX - if summary is just "The post ... appeared first on" = NOT real news, throw away
+    low = txt.lower()
+    if "appeared first on" in low: return ""
+    if low.startswith("the post "): return ""
+    if "the post " in low and "appeared" in low: return ""
     h = clean_title(entry.title)
     if txt.startswith(h):
         txt = txt[len(h):].strip()
@@ -58,7 +62,7 @@ def get_real_summary(entry):
     if txt[:40].lower() in h.lower() or h[:40].lower() in txt.lower():
         parts = re.split(r'(?<=[.!?])\s+', txt)
         if len(parts) > 1: txt = " ".join(parts[1:]).strip()
-    if len(txt) < 40: return ""
+    if len(txt) < 60: return ""
     parts = re.split(r'(?<=[.!?])\s+', txt)
     short = " ".join(parts[:2]).strip()
     if len(short) > 320: short = short[:320].rsplit(" ",1)[0] + "."
@@ -69,17 +73,17 @@ def get_real_photo(entry):
         if entry.get("media_content"):
             for m in entry["media_content"]:
                 u = m.get("url","")
-                if u.startswith("http") and "google" not in u.lower() and "logo" not in u.lower():
+                if u.startswith("http") and "google" not in u.lower() and "logo" not in u.lower() and "picsum" not in u.lower():
                     return u
         if entry.get("enclosures"):
             for e in entry["enclosures"]:
                 u = e.get("href","") or e.get("url","")
-                if u.startswith("http") and "google" not in u.lower() and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]):
+                if u.startswith("http") and "google" not in u.lower() and "picsum" not in u.lower() and any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]):
                     return u
         if entry.get("media_thumbnail"):
             for m in entry["media_thumbnail"]:
                 u = m.get("url","")
-                if u.startswith("http") and "google" not in u.lower():
+                if u.startswith("http") and "google" not in u.lower() and "picsum" not in u.lower():
                     return u
     except: pass
     return None
@@ -98,27 +102,16 @@ def download_photo(image_url):
         print(f"Download error: {e}")
         return None
 
-# ===== ALIGNED TAGS - Each category = its own tags only =====
 ALIGNED_TAGS = {
-    # Sifuna / ODM - your main focus
     "sifuna_odm": "#Sifuna #ODM #LindaMwananchi #KenyaTrending",
-    # Gachagua
     "gachagua": "#Gachagua #DCP #Wantam #KenyaTrending",
-    # Nairobi Politics - Mosiria / Sakaja
     "nairobi_politics": "#NairobiPolitics #Mosiria #Sakaja #KenyaTrending",
-    # Bungoma / Tongaren / Ndalu - your location
     "bungoma": "#NdaluNiKwetu #Bungoma #TongarenNiKwetu #KenyaTrending",
-    # Kitale / Trans Nzoia
     "kitale": "#Kitale #TransNzoia #Natembeya #KenyaTrending",
-    # General Politics
     "politics": "#KenyaPolitics #KenyaTrending #Kenya",
-    # Breaking - aligned to breaking only
     "breaking": "#BreakingKenya #KenyaTrending #Kenya",
-    # Sports
     "sports": "#KenyaFootball #HarambeeStars #KenyaTrending",
-    # Economy
     "economy": "#KenyaEconomy #KenyaTrending #Kenya",
-    # General
     "general": "#KenyaTrending #Kenya #KenyasDaily",
 }
 
@@ -146,7 +139,6 @@ def post_photo(photo_path, caption):
     except: return False
 
 def post_text(caption):
-    # NO LINK - no Google link
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed",
         data={"message": caption, "access_token": FB_TOKEN}, timeout=60)
     print("FB Text result:", r.text[:500])
@@ -169,7 +161,7 @@ def main():
         for e in feed.entries[:5]:
             title=e.title; link=e.link
             if title.lower() in seen or link in seen_links: continue
-            if "google" in link.lower():
+            if "google" in link.lower() or "picsum" in link.lower():
                 continue
             cat=get_category(title)
             caption=make_caption(e, cat)

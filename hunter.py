@@ -3,8 +3,9 @@ import random
 import xml.etree.ElementTree as ET
 import os
 
-PAGE_ID = os.getenv("PAGE_ID")
-PAGE_TOKEN = os.getenv("PAGE_TOKEN")
+# FIXED: Use same secrets as your main bot.py
+PAGE_ID = os.getenv("FB_PAGE_ID")
+PAGE_TOKEN = os.getenv("FB_PAGE_TOKEN")
 
 BLOCK_WORDS = ["raila", "ruto", "killed", "dead", "murder", "rigged", "protest", "arrested"]
 
@@ -20,6 +21,10 @@ def save_posted(title):
         f.write(title + "\n")
 
 def check_and_post_trend():
+    if not PAGE_ID or not PAGE_TOKEN:
+        print("ERROR: FB_PAGE_ID or FB_PAGE_TOKEN missing")
+        return
+
     posted = get_posted()
     url = "https://trends.google.com/trends/trendingsearches/daily/rss?geo=KE"
     try:

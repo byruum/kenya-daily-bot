@@ -20,7 +20,7 @@ jobs:
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-        run: python trending_hunter.py
+        run: python hunter.py
       - name: Save posted trends
         run: |
           git config user.name "kenya-daily-bot"

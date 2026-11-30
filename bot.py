@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily - V2.1 - FULL - KDaily MONETIZATION SAFE
-# Real Photo OR Real Video + KDaily burned in + Viral first + Sports/Breaking/Politics + Controversial=pending + Ad slot
+# bot.py - Kenya's Daily - V2.2 - SERIOUS + ON-TOPIC
+# Real Photo OR Real Video + KDaily burned in + Serious caption + Sports/Breaking/Politics + Controversial=pending + Ad slot
 
 import feedparser, json, os, random, requests, re, subprocess, shutil
 from datetime import datetime
@@ -105,10 +105,8 @@ def add_kdaily_to_photo(path):
         except: font = ImageFont.load_default()
         try: font2 = ImageFont.truetype("DejaVuSans-Bold.ttf", 28)
         except: font2 = ImageFont.load_default()
-        # Top bar - FIXED KDaily
         draw.rectangle([0,0,w,55], fill=(0,0,0))
         draw.text((15, 10), "KDaily  |  Kenya's Daily", fill=(255,255,255), font=font)
-        # Bottom watermark
         draw.rectangle([0,h-42,w,h], fill=(0,0,0))
         draw.text((15, h-34), "KDaily", fill=(255,255,0), font=font2)
         img.save(path, "JPEG", quality=90)
@@ -174,17 +172,39 @@ TAGS = {
     "general": "#KDaily #KenyaTrending #Kenya #KenyasDaily",
 }
 
+# ===== NEW V2.2 - SERIOUS + ON-TOPIC CAPTION =====
+def get_context_and_question(cat, title):
+    if cat == "breaking":
+        return ("This is a developing situation. Authorities and witnesses are still confirming the full details, and the impact on those affected is being assessed.", "What more should be done to prevent such incidents?")
+    if cat in ["sifuna_odm", "gachagua", "nairobi_politics", "politics"]:
+        return ("This development has reignited debate in Kenya's political space. Supporters and critics are weighing in on what it means for leadership, alliances, and the road to 2027.", "Do you think this move strengthens or weakens their political standing?")
+    if cat in ["bungoma", "kitale"]:
+        return ("For residents on the ground, this is not just national news — it affects local leadership, development, and daily life in the county.", "What should leaders in this region prioritize right now?")
+    if cat == "sports":
+        return ("Kenyan sports continues to draw national attention, with fans closely following both performance on the field and decisions off it.", "What does this mean for Kenyan sports going forward?")
+    if cat == "economy":
+        return ("This has direct implications for the cost of living, businesses, and households across Kenya, at a time when many Kenyans are already feeling economic pressure.", "How will this affect ordinary Kenyans in your view?")
+    return ("This is a developing story in Kenya, with more details still emerging about what happened and what it means for those affected.", "What is your take on this development?")
+
 def make_caption(entry, cat, viral=False):
     h = clean_title(entry.title)
     summary = get_real_summary(entry)
     tags = TAGS.get(cat, "#KDaily #KenyaTrending #Kenya #KenyasDaily")
-    # KDaily FIXED TEXT - required for monetization
     if cat=="breaking": header = "KDaily | BREAKING NEWS"
     elif cat=="sports": header = "KDaily | SPORTS"
     elif viral: header = "KDaily | TRENDING NOW"
     else: header = "KDaily | Kenya Trending"
-    if summary: return f"{header}\n\n{h}\n\n{summary}\n\n{tags}\nFollow KDaily for more."
-    return f"{header}\n\n{h}\n\n{tags}\nFollow KDaily for more."
+    
+    context, question = get_context_and_question(cat, h)
+    
+    # SERIOUS STRUCTURE: Header + Headline + Real Summary + Why It Matters + Question + Tags
+    caption = f"{header}\n\n{h}\n\n"
+    if summary:
+        caption += f"{summary}\n\n"
+    caption += f"Why it matters: {context}\n\n"
+    caption += f"{question} Share your view in the comments — respectfully.\n\n"
+    caption += f"{tags}\nFollow KDaily for verified updates."
+    return caption
 
 def post_photo(path, caption):
     with open(path,"rb") as f:
@@ -210,7 +230,6 @@ def post_ad(ad):
     caption = f"KDaily | SPONSORED ADVERTISEMENT\n\n{ad.get('title','')}\n\n{ad.get('text','')}\n\nTo advertise here, WhatsApp KDaily\n\n#Ad #Sponsored #KDaily #KenyaTrending"
     photo = ad.get("image","")
     if photo and os.path.exists(photo):
-        # Also watermark ad photo
         add_kdaily_to_photo(photo)
         return post_photo(photo, caption)
     return post_text(caption)
@@ -279,7 +298,7 @@ def main():
         else:
             print(f"FAILED (check token): {title}")
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    print(f"Done V2.1 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.2 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

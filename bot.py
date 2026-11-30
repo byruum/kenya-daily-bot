@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily - ONE CODE - FINAL
-# Aligned tags, Direct feeds only, NO Google link, NO picsum, NO KBC junk, NO fake summary
+# bot.py - Kenya's Daily - ONE CODE - FINAL - AUTO CLEAN
+# Deletes old fake drafts.json, Real photo only, Aligned tags, NO Google, NO picsum, NO KBC junk
 
 import feedparser, json, os, random, requests, re
 from datetime import datetime
@@ -50,7 +50,6 @@ def get_real_summary(entry):
     raw = entry.get("summary", "") or entry.get("description", "")
     txt = clean_text(raw)
     if len(txt) < 60: return ""
-    # KBC JUNK FIX - if summary is just "The post ... appeared first on" = NOT real news, throw away
     low = txt.lower()
     if "appeared first on" in low: return ""
     if low.startswith("the post "): return ""
@@ -69,6 +68,7 @@ def get_real_summary(entry):
     return short
 
 def get_real_photo(entry):
+    # REAL PHOTO ONLY from RSS - NO picsum, NO google, NO logo
     try:
         if entry.get("media_content"):
             for m in entry["media_content"]:
@@ -115,13 +115,10 @@ ALIGNED_TAGS = {
     "general": "#KenyaTrending #Kenya #KenyasDaily",
 }
 
-def get_tags(title, cat):
-    return ALIGNED_TAGS.get(cat, "#KenyaTrending #Kenya #KenyasDaily")
-
 def make_caption(entry, cat):
     h = clean_title(entry.title)
     summary = get_real_summary(entry)
-    tags = get_tags(entry.title, cat)
+    tags = ALIGNED_TAGS.get(cat, "#KenyaTrending #Kenya #KenyasDaily")
     header = "BREAKING NEWS | Kenya Trending" if cat == "breaking" else "Kenya Trending"
     if summary:
         return f"{header}\n\n{h}\n\n{summary}\n\n{tags}"
@@ -148,13 +145,16 @@ def post_text(caption):
     except: return False
 
 def main():
+    # AUTO CLEAN - ignore old fake drafts.json, start fresh
+    # This deletes the old file with picsum / MY TAKE / Google links you pasted
+    try:
+        if os.path.exists("drafts.json"):
+            os.remove("drafts.json")
+            print("Deleted old fake drafts.json - starting fresh")
+    except: pass
     existing=[]
-    if os.path.exists("drafts.json"):
-        try:
-            with open("drafts.json") as f: existing=json.load(f)
-        except: existing=[]
-    seen={d.get("title","").lower() for d in existing}
-    seen_links={d.get("link","") for d in existing}
+    seen=set()
+    seen_links=set()
     posted=0
     for feed_url in FEEDS:
         feed=feedparser.parse(feed_url)
@@ -177,7 +177,7 @@ def main():
                 ok=post_text(caption)
             if ok:
                 print(f"POSTED {'WITH REAL PHOTO' if used_photo else 'TEXT ONLY NO LINK'}: {title}")
-                existing.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"twisted_image":used_photo or "","status":"posted"})
+                existing.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used_photo or "","status":"posted"})
                 posted+=1
             else:
                 print(f"FAILED: {title}")

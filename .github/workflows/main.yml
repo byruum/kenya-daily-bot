@@ -35,7 +35,10 @@ jobs:
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
+          git add drafts.json images/ videos/ || true
+          git stash || true
           git pull --rebase origin main || true
-          git add drafts.json images/ videos/ ads.json || true
+          git stash pop || true
+          git add drafts.json images/ videos/ || true
           git commit -m "Update KDaily V2.1 drafts" || echo "Nothing to commit"
-          git push origin main || git push --force-with-lease origin main
+          git push origin main || true

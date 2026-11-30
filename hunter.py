@@ -20,23 +20,29 @@ def save_posted(title):
         f.write(title + "\n")
 
 def get_trends():
+    # Google Trends RSS is DEAD (404) - using Google News Kenya instead
     urls = [
-        "https://trends.google.com/trends/trendingsearches/daily/rss?geo=KE",
-        "https://trends.google.com/trends/trendingsearches/realtime/rss?geo=KE&category=h",
+        "https://news.google.com/rss/search?q=Kenya&hl=en-KE&gl=KE&ceid=KE:en",
+        "https://news.google.com/rss?hl=en-KE&gl=KE&ceid=KE:en",
     ]
     headers = {"User-Agent": "Mozilla/5.0"}
     for url in urls:
         try:
             r = requests.get(url, timeout=15, headers=headers)
             print(f"Trying {url} -> {r.status_code} len={len(r.content)}")
-            if not r.content or len(r.content) < 100:
+            if r.status_code != 200 or len(r.content) < 100:
                 continue
             root = ET.fromstring(r.content)
-            trends = [item.find("title").text for item in root.findall(".//item") if item.find("title") is not None][:5]
+            trends = []
+            for item in root.findall(".//item")[:10]:
+                title = item.find("title").text if item.find("title") is not None else ""
+                clean = title.split(" - ")[0].strip()
+                if clean and len(clean) > 10 and clean not in trends:
+                    trends.append(clean)
             if trends:
-                return trends
+                return trends[:5]
         except Exception as e:
-            print(f"Trend source failed {url}: {e}")
+            print(f"Source failed {url}: {e}")
             continue
     return []
 
@@ -50,7 +56,7 @@ def check_and_post_trend():
     print(f"Trends found: {trends}")
 
     if not trends:
-        print("No trends found - Google blocked, will try again next run")
+        print("No trends found, will try again next run")
         return
 
     for trend in trends:

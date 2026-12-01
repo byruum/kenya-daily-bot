@@ -1,6 +1,6 @@
-# bot.py - Kenya's Daily V2.7 - ONE FILE - 5 TOTAL PER DAY + WEEKLY PROGRESS
-# 1 post per run x 5 runs (7am,10am,1pm,4pm,7pm EAT) = 5/day = 35/week
-# Auto-updates weekly_progress.json + PROGRESS.md so every real post counts
+# bot.py - Kenya's Daily V2.8 - ONE FILE - 5 TOTAL/DAY = POSTS + REELS + STORIES
+# 7am POST | 10am REEL | 1pm POST | 4pm STORY | 7pm POST (EAT)
+# 1 per run = 5/day = 35/week. Auto-updates weekly_progress.json + PROGRESS.md
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
 from datetime import datetime
@@ -164,6 +164,41 @@ def add_kdaily_to_photo(path):
         print(f"Watermark photo error: {e}")
         return path
 
+def make_story_image(title, category):
+    try:
+        img = Image.new("RGB", (1080, 1920), (10, 10, 30))
+        draw = ImageDraw.Draw(img)
+        try: font_big = ImageFont.truetype("DejaVuSans-Bold.ttf", 68)
+        except: font_big = ImageFont.load_default()
+        try: font_small = ImageFont.truetype("DejaVuSans-Bold.ttf", 38)
+        except: font_small = ImageFont.load_default()
+        try: font_top = ImageFont.truetype("DejaVuSans-Bold.ttf", 40)
+        except: font_top = ImageFont.load_default()
+        draw.rectangle([0,0,1080,110], fill=(0,0,0))
+        draw.text((30, 30), "KDaily  |  Kenya's Daily", fill=(255,255,255), font=font_top)
+        draw.rectangle([0,1810,1080,1920], fill=(255,200,0))
+        draw.text((30, 1840), "Follow KDaily  |  Full Story on Page", fill=(0,0,0), font=font_small)
+        words = title.split()
+        lines = []
+        cur = ""
+        for w in words:
+            if len(cur + " " + w) > 28:
+                lines.append(cur); cur = w
+            else:
+                cur = (cur + " " + w).strip()
+        if cur: lines.append(cur)
+        y = 700
+        for line in lines[:6]:
+            draw.text((60, y), line, fill=(255,255,255), font=font_big)
+            y += 95
+        draw.text((60, y+40), f"#{category}  #KenyaTrending", fill=(255,255,0), font=font_small)
+        fn = f"images/story_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{random.randint(100,999)}.jpg"
+        img.save(fn, "JPEG", quality=90)
+        return fn
+    except Exception as e:
+        print(f"Story image error: {e}")
+        return None
+
 def download_photo(url):
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent":"Mozilla/5.0"})
@@ -179,7 +214,6 @@ def download_photo(url):
 
 def add_kdaily_to_video(input_path):
     if not shutil.which("ffmpeg"):
-        print("ffmpeg not found - video will post without burn, caption still has KDaily")
         return input_path
     try:
         output = input_path.replace(".mp4", "_kdaily.mp4")
@@ -205,6 +239,20 @@ def download_video(url):
         return add_kdaily_to_video(fn)
     except: return None
 
+def make_reel_video_from_photo(photo_path, title):
+    if not shutil.which("ffmpeg") or not photo_path or not os.path.exists(photo_path):
+        return None
+    try:
+        output = photo_path.replace(".jpg", "_reel.mp4")
+        cmd = ["ffmpeg","-y","-loop","1","-i",photo_path,"-vf","scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,drawtext=text='KDaily':fontcolor=yellow:fontsize=48:box=1:boxcolor=black@0.7:x=20:y=20","-t","15","-pix_fmt","yuv420p",output]
+        subprocess.run(cmd, timeout=120, capture_output=True)
+        if os.path.exists(output) and os.path.getsize(output) > 10000:
+            return output
+        return None
+    except Exception as e:
+        print(f"Reel make error: {e}")
+        return None
+
 TAGS = {
     "sifuna_odm": "#Sifuna #ODM #LindaMwananchi #KDaily #KenyaTrending",
     "gachagua": "#Gachagua #DCP #Wantam #KDaily #KenyaTrending",
@@ -218,33 +266,25 @@ TAGS = {
     "general": "#KDaily #KenyaTrending #Kenya #KenyasDaily",
 }
 
-def make_caption(entry, cat, paras, rss_summary, link, source):
+def make_caption(entry, cat, paras, rss_summary, link, source, post_type="post"):
     h = clean_title(entry.title)
     tags = TAGS.get(cat, "#KDaily #KenyaTrending #Kenya #KenyasDaily")
-    if cat=="breaking": header = "KDaily | BREAKING NEWS"
+    if post_type == "reel": header = "KDaily | REEL"
+    elif post_type == "story": header = "KDaily | STORY"
+    elif cat=="breaking": header = "KDaily | BREAKING NEWS"
     elif cat=="sports": header = "KDaily | SPORTS"
     else: header = "KDaily | Kenya Trending"
-    body_paras = paras[:6]
+    body_paras = paras[:4] if post_type in ["reel","story"] else paras[:6]
     if len(body_paras) < 2 and rss_summary:
         sents = re.split(r'(?<=[.!?])\s+', rss_summary)
         if len(sents) >= 2:
             mid = max(1, len(sents)//2)
             body_paras = [" ".join(sents[:mid]), " ".join(sents[mid:])]
-            if len(sents) > 6:
-                body_paras = [" ".join(sents[:2]), " ".join(sents[2:4]), " ".join(sents[4:6])]
     if not body_paras:
         return None
-    quote = ""
-    for p in body_paras:
-        m = re.search(r'"([^"]{20,200})"', p)
-        if m:
-            quote = m.group(1)
-            break
     caption = f"{header}\n\n{h}\n\n"
     for p in body_paras:
         caption += f"{p}\n\n"
-    if quote:
-        caption += f'"{quote}"\n\n'
     caption += f"Source: {source}\nRead full story: {link}\n\n"
     caption += f"{tags}\nFollow KDaily for verified updates."
     return caption
@@ -263,6 +303,45 @@ def post_video(path, caption):
     try: j=r.json(); return "id" in j and "error" not in j
     except: return False
 
+def post_reel(path, caption):
+    try:
+        with open(path,"rb") as f:
+            r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/video_reels", files={"video_file":f}, data={"description":caption,"access_token":FB_TOKEN}, timeout=120)
+        print("FB Reel:", r.text[:500])
+        try: j=r.json()
+        except: j={}
+        if "id" in j and "error" not in j:
+            return True
+        print("Reel API failed, trying normal video upload as fallback")
+        return post_video(path, caption)
+    except Exception as e:
+        print(f"Reel error: {e}, fallback to video")
+        return post_video(path, caption)
+
+def post_story(photo_path, caption):
+    try:
+        with open(photo_path,"rb") as f:
+            r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/photo_stories", files={"photo":f}, data={"caption":caption,"access_token":FB_TOKEN}, timeout=60)
+        print("FB Story:", r.text[:500])
+        try: j=r.json()
+        except: j={}
+        if "id" in j and "error" not in j:
+            return True
+        try:
+            with open(photo_path,"rb") as f2:
+                r2 = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/stories", files={"source":f2}, data={"caption":caption,"access_token":FB_TOKEN}, timeout=60)
+            print("FB Story fallback:", r2.text[:400])
+            try: j2=r2.json()
+            except: j2={}
+            if "id" in j2 and "error" not in j2:
+                return True
+        except: pass
+        print("Story API not allowed, posting as photo post fallback")
+        return post_photo(photo_path, caption)
+    except Exception as e:
+        print(f"Story error: {e}, fallback to photo")
+        return post_photo(photo_path, caption)
+
 def post_text(caption, link):
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed", data={"message":caption,"link":link,"access_token":FB_TOKEN}, timeout=60)
     print("FB Text:", r.text[:400])
@@ -276,6 +355,12 @@ def post_ad(ad):
         add_kdaily_to_photo(photo)
         return post_photo(photo, caption)
     return post_text(caption, ad.get("link",""))
+
+def get_post_type_for_this_run():
+    utc_hour = datetime.utcnow().hour
+    if utc_hour == 7: return "reel"
+    if utc_hour == 13: return "story"
+    return "post"
 
 def update_weekly_progress(drafts):
     try:
@@ -293,7 +378,7 @@ def update_weekly_progress(drafts):
             if d.get('status') == 'posted':
                 if any(p['title'] == d['title'] for p in progress["posts"]):
                     continue
-                progress["posts"].append({"date": d['date'], "title": d['title'], "link": d['link'], "category": d['category']})
+                progress["posts"].append({"date": d['date'], "title": d['title'], "link": d['link'], "category": d['category'], "type": d.get('post_type','post')})
         progress["total_posts"] = len(progress["posts"])
         with open(progress_file, "w") as f: json.dump(progress, f, indent=2)
         with open("PROGRESS.md", "w") as f:
@@ -304,13 +389,15 @@ def update_weekly_progress(drafts):
             f.write(f"**Progress:** {'█' * int(pct/5)} {pct}%\n\n")
             f.write(f"## Latest Posts (Real, Auto-Counted)\n\n")
             for p in reversed(progress["posts"][-30:]):
-                f.write(f"- [{p['date']}] {p['title']} - {p['category']} - [Link]({p['link']})\n")
+                f.write(f"- [{p['date']}] [{p.get('type','post').upper()}] {p['title']} - {p['category']} - [Link]({p['link']})\n")
             f.write(f"\n*Auto-updated by KDaily Bot - No manual counting*\n")
         print(f"Progress Updated: {progress['total_posts']} / 35")
     except Exception as e:
         print(f"Progress update error: {e}")
 
 def main():
+    post_type = get_post_type_for_this_run()
+    print(f"V2.8 Run Type: {post_type.upper()} (UTC hour {datetime.utcnow().hour})")
     try:
         if os.path.exists("drafts.json"): os.remove("drafts.json"); print("Deleted old drafts.json")
     except: pass
@@ -353,30 +440,54 @@ def main():
         rss_summary=get_rss_summary(e)
         if is_controversial(title, rss_summary):
             print(f"CONTROVERSIAL -> PENDING: {title}")
-            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":f"{title}\n\n{rss_summary}","status":"pending_review","reason":"controversial - approve manually"})
+            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":f"{title}\n\n{rss_summary}","status":"pending_review","reason":"controversial - approve manually","post_type":post_type})
             continue
         raw_source = e.get("source", {}).get("title","") or "Google News"
         source = get_real_source(link, raw_source)
-        print(f"Trying: {title} | Source: {source}")
+        print(f"Trying [{post_type}]: {title} | Source: {source}")
         paras, article_photo, article_video = fetch_real_article(link)
         print(f"  -> Got {len(paras)} paras, RSS len={len(rss_summary)}")
-        caption = make_caption(e, cat, paras, rss_summary, link, source)
+        caption = make_caption(e, cat, paras, rss_summary, link, source, post_type)
         if not caption or len(caption) < 200:
             print(f"SKIP - too short: {title}")
             continue
         mtype, murl = get_real_media(e, article_photo, article_video)
         ok=False; used=""
-        if mtype=="video" and murl:
-            local=download_video(murl)
-            if local: ok=post_video(local, caption); used=local
-        elif mtype=="photo" and murl:
-            local=download_photo(murl)
-            if local: ok=post_photo(local, caption); used=local
-        if not ok:
-            ok=post_text(caption, link)
+        if post_type == "reel":
+            video_path = None
+            if mtype=="video" and murl:
+                video_path = download_video(murl)
+            if not video_path:
+                photo_path = None
+                if mtype=="photo" and murl:
+                    photo_path = download_photo(murl)
+                if not photo_path:
+                    photo_path = make_story_image(title, cat)
+                if photo_path:
+                    video_path = make_reel_video_from_photo(photo_path, title)
+                    used = video_path or photo_path
+            if video_path:
+                ok = post_reel(video_path, caption); used = video_path
+            if not ok:
+                ok = post_text(caption, link)
+        elif post_type == "story":
+            story_img = make_story_image(title, cat)
+            if story_img:
+                ok = post_story(story_img, caption); used = story_img
+            if not ok:
+                ok = post_text(caption, link)
+        else:
+            if mtype=="video" and murl:
+                local=download_video(murl)
+                if local: ok=post_video(local, caption); used=local
+            elif mtype=="photo" and murl:
+                local=download_photo(murl)
+                if local: ok=post_photo(local, caption); used=local
+            if not ok:
+                ok=post_text(caption, link)
         if ok:
-            print(f"POSTED: {title}")
-            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted"})
+            print(f"POSTED [{post_type}]: {title}")
+            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted","post_type":post_type})
             posted+=1
             posted_history.add(title.lower())
         else:
@@ -384,7 +495,7 @@ def main():
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
     with open("posted_history.json","w") as f: json.dump(list(posted_history)[-200:], f, indent=2)
     update_weekly_progress(drafts)
-    print(f"Done V2.7 KDaily. Posted {posted} this run (5 total/day), Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.8 KDaily. Posted {posted} [{post_type}] this run (5 total/day), Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

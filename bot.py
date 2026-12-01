@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily V2.3 - LONG + REAL + POLITICS-FIRST
-# Fixed: No repetitive template, no "Why it matters", no questions
+# bot.py - Kenya's Daily V2.4 - LONG + REAL + POLITICS-FIRST - FIXED SKIP BUG
+# Fixed: Google News redirect, lower threshold, RSS fallback = no more Posted 0
 # Keeps: KDaily watermark, controversial=pending, ad slot, real photo/video
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
@@ -62,16 +62,26 @@ def clean_html_text(s):
 def get_rss_summary(entry):
     raw = entry.get("summary","") or entry.get("description","")
     txt = clean_html_text(raw)
-    if len(txt) < 60: return ""
+    if len(txt) < 30: return ""
     if "appeared first on" in txt.lower(): return ""
     h = clean_title(entry.title)
     if txt.startswith(h): txt = txt[len(h):].strip()
     return txt
 
 def fetch_real_article(link):
-    """Open real article, get real paragraphs + real photo/video"""
+    """V2.4 FIX: Follow Google News redirect + lower threshold"""
     try:
-        r = requests.get(link, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36"})
+        headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0"}
+        r = requests.get(link, timeout=20, headers=headers, allow_redirects=True)
+        real_url = r.url
+        # If still Google News, try to extract real URL from page
+        if "news.google.com" in real_url:
+            m = re.search(r'https://(www\.)?(nation\.africa|the-star\.co\.ke|tuko\.co\.ke|citizen\.digital|standardmedia\.co\.ke|capitalfm\.co\.ke|kbc\.co\.ke|pulselive\.co\.ke)[^"\'\s]+', r.text)
+            if m:
+                real_url = m.group(0)
+                try:
+                    r = requests.get(real_url, timeout=20, headers=headers)
+                except: pass
         page = r.text
         photo = None
         video = None
@@ -86,9 +96,9 @@ def fetch_real_article(link):
         clean_paras = []
         for p in paras:
             txt = clean_html_text(p)
-            if len(txt) < 80: continue
+            if len(txt) < 50: continue
             if any(x in txt.lower() for x in ["subscribe","sign up","newsletter","advertisement","cookie","follow us","click here","read also","also read","copyright","appeared first"]): continue
-            if txt.count(" ") < 12: continue
+            if txt.count(" ") < 8: continue
             if txt in clean_paras: continue
             clean_paras.append(txt)
             if len(clean_paras) >= 8: break
@@ -98,10 +108,8 @@ def fetch_real_article(link):
         return [], None, None
 
 def get_real_media(entry, article_photo, article_video):
-    # 1. Article og:image/video wins - most real
     if article_video: return ("video", article_video)
     if article_photo: return ("photo", article_photo)
-    # 2. RSS fallback
     try:
         if entry.get("media_content"):
             for m in entry["media_content"]:
@@ -198,7 +206,6 @@ TAGS = {
     "general": "#KDaily #KenyaTrending #Kenya #KenyasDaily",
 }
 
-# V2.3 - NO TEMPLATE. Real paragraphs only.
 def make_caption(entry, cat, paras, rss_summary, link, source):
     h = clean_title(entry.title)
     tags = TAGS.get(cat, "#KDaily #KenyaTrending #Kenya #KenyasDaily")
@@ -207,12 +214,15 @@ def make_caption(entry, cat, paras, rss_summary, link, source):
     else: header = "KDaily | Kenya Trending"
 
     body_paras = paras[:6]
-    if len(body_paras) < 3 and rss_summary:
+    # V2.4 FIX: If scraping failed, use FULL RSS summary as real body - DON'T SKIP
+    if len(body_paras) < 2 and rss_summary:
         sents = re.split(r'(?<=[.!?])\s+', rss_summary)
-        if len(sents) >= 4:
-            body_paras = [" ".join(sents[:2]), " ".join(sents[2:4])]
-            if len(sents) > 4:
-                body_paras.append(" ".join(sents[4:6]))
+        if len(sents) >= 2:
+            mid = max(1, len(sents)//2)
+            body_paras = [" ".join(sents[:mid]), " ".join(sents[mid:])]
+            # If RSS is still very long, split into 3
+            if len(sents) > 6:
+                body_paras = [" ".join(sents[:2]), " ".join(sents[2:4]), " ".join(sents[4:6])]
 
     if not body_paras:
         return None
@@ -276,7 +286,6 @@ def main():
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
 
-    # Collect + sort by NEWEST published time
     all_items = []
     for feed_url in FEEDS:
         try:
@@ -284,7 +293,6 @@ def main():
         except: continue
         for e in feed.entries[:6]:
             if not e.get("title") or not e.get("link"): continue
-            if "google" in e.link.lower() and "news.google" in e.link.lower(): pass
             pub = e.get("published_parsed", None)
             all_items.append((pub, e))
     all_items.sort(key=lambda x: x[0] or (0,)*9, reverse=True)
@@ -306,8 +314,9 @@ def main():
         source = e.get("source", {}).get("title","") or "Google News"
         print(f"Trying: {title}")
         paras, article_photo, article_video = fetch_real_article(link)
+        print(f"  -> Got {len(paras)} paras from article, RSS len={len(rss_summary)}")
         caption = make_caption(e, cat, paras, rss_summary, link, source)
-        if not caption or len(caption) < 400:
+        if not caption or len(caption) < 200:
             print(f"SKIP - too short / no real content: {title}")
             continue
 
@@ -330,7 +339,7 @@ def main():
             print(f"FAILED (check token): {title}")
 
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    print(f"Done V2.3 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.4 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

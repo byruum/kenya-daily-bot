@@ -1,7 +1,8 @@
-# bot.py - Kenya's Daily - V2.2 - SERIOUS + ON-TOPIC
-# Real Photo OR Real Video + KDaily burned in + Serious caption + Sports/Breaking/Politics + Controversial=pending + Ad slot
+# bot.py - Kenya's Daily V2.3 - LONG + REAL + POLITICS-FIRST
+# Fixed: No repetitive template, no "Why it matters", no questions
+# Keeps: KDaily watermark, controversial=pending, ad slot, real photo/video
 
-import feedparser, json, os, random, requests, re, subprocess, shutil
+import feedparser, json, os, random, requests, re, subprocess, shutil, html
 from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
@@ -12,23 +13,26 @@ FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
 IG_ID = os.getenv("IG_USER_ID")
 
+# POLITICS + LATEST FIRST
 FEEDS = [
+    "https://news.google.com/rss/search?q=Ruto+OR+Sifuna+OR+Gachagua+OR+ODM+OR+2027+election+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
+    "https://news.google.com/rss/search?q=Infotrak+poll+Ruto+Sifuna+2027+OR+IEBC+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
+    "https://news.google.com/rss/search?q=Kenya+politics+OR+Parliament+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
+    "https://news.google.com/rss/search?q=Kenya+breaking+news&hl=en-KE&gl=KE&ceid=KE:en",
     "https://citizen.digital/feed/",
-    "https://www.standardmedia.co.ke/rss/",
     "https://nation.africa/kenya/rss",
     "https://www.tuko.co.ke/rss.xml",
     "https://www.the-star.co.ke/rss",
+    "https://www.standardmedia.co.ke/rss/",
     "https://www.capitalfm.co.ke/news/feed/",
-    "https://kbc.co.ke/feed/",
-    "https://www.pulselive.co.ke/rss",
     "https://www.the-star.co.ke/sports/rss",
     "https://www.standardmedia.co.ke/sports/rss",
-    "https://www.capitalfm.co.ke/sports/feed/",
 ]
 
 CONTROVERSIAL = ["accused","alleged","scandal","sex","rape","murder suspect","arrested for","corruption scandal","fake","exposed","leaked sex","defilement","assaulted"]
 
 def clean_title(t):
+    t = html.unescape(t or "")
     return t.rsplit(" - ", 1)[0].strip() if " - " in t else t.strip()
 
 def get_category(title):
@@ -39,47 +43,73 @@ def get_category(title):
     if any(k in t for k in ["mosiria","sakaja","nairobi"]): return "nairobi_politics"
     if any(k in t for k in ["tongaren","bungoma","ndalu"]): return "bungoma"
     if any(k in t for k in ["kitale","trans nzoia","natembeya"]): return "kitale"
-    if any(k in t for k in ["ruto","raila","election","2027","parliament","president"]): return "politics"
+    if any(k in t for k in ["ruto","raila","election","2027","parliament","president","iebc","kalonzo","matiangi","karua"]): return "politics"
     if any(k in t for k in ["football","harambee","athletics","marathon","gor mahia","tusker","leopards","kenya cup","premier league","champions"]): return "sports"
-    if any(k in t for k in ["shilling","fuel","price","economy","tax","m-pesa","bank","jobs"]): return "economy"
+    if any(k in t for k in ["shilling","fuel","price","economy","tax","m-pesa","bank","jobs","inflation"]): return "economy"
     return "general"
 
 def is_controversial(title, summary):
     txt = (title + " " + summary).lower()
     return any(k in txt for k in CONTROVERSIAL)
 
-def clean_text(html):
-    if not html: return ""
-    txt = re.sub(r'<[^>]+>', ' ', html)
-    txt = re.sub(r'&nbsp;|&amp;|&quot;|&#39;', ' ', txt)
-    txt = re.sub(r'\s+', ' ', txt).strip().replace("Read more","").strip()
-    return txt
+def clean_html_text(s):
+    if not s: return ""
+    s = re.sub(r'<[^>]+>', ' ', s)
+    s = html.unescape(s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
 
-def get_real_summary(entry):
+def get_rss_summary(entry):
     raw = entry.get("summary","") or entry.get("description","")
-    txt = clean_text(raw)
+    txt = clean_html_text(raw)
     if len(txt) < 60: return ""
-    low = txt.lower()
-    if "appeared first on" in low: return ""
-    if low.startswith("the post "): return ""
+    if "appeared first on" in txt.lower(): return ""
     h = clean_title(entry.title)
     if txt.startswith(h): txt = txt[len(h):].strip()
-    parts = re.split(r'(?<=[.!?])\s+', txt)
-    short = " ".join(parts[:2]).strip()
-    if len(short) > 320: short = short[:320].rsplit(" ",1)[0] + "."
-    return short
+    return txt
 
-def get_real_media(entry):
+def fetch_real_article(link):
+    """Open real article, get real paragraphs + real photo/video"""
+    try:
+        r = requests.get(link, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36"})
+        page = r.text
+        photo = None
+        video = None
+        m = re.search(r'property="og:image"\s+content="([^"]+)"', page) or re.search(r'content="([^"]+)"\s+property="og:image"', page)
+        if m:
+            u = m.group(1)
+            if u.startswith("http") and "logo" not in u.lower() and "avatar" not in u.lower():
+                photo = u
+        mv = re.search(r'property="og:video"\s+content="([^"]+)"', page)
+        if mv: video = mv.group(1)
+        paras = re.findall(r'<p[^>]*>(.*?)</p>', page, re.DOTALL | re.IGNORECASE)
+        clean_paras = []
+        for p in paras:
+            txt = clean_html_text(p)
+            if len(txt) < 80: continue
+            if any(x in txt.lower() for x in ["subscribe","sign up","newsletter","advertisement","cookie","follow us","click here","read also","also read","copyright","appeared first"]): continue
+            if txt.count(" ") < 12: continue
+            if txt in clean_paras: continue
+            clean_paras.append(txt)
+            if len(clean_paras) >= 8: break
+        return clean_paras, photo, video
+    except Exception as e:
+        print(f"Article fetch error: {e}")
+        return [], None, None
+
+def get_real_media(entry, article_photo, article_video):
+    # 1. Article og:image/video wins - most real
+    if article_video: return ("video", article_video)
+    if article_photo: return ("photo", article_photo)
+    # 2. RSS fallback
     try:
         if entry.get("media_content"):
             for m in entry["media_content"]:
                 u = m.get("url",""); typ = m.get("medium","") or m.get("type","")
                 if not u.startswith("http"): continue
                 if "google" in u.lower() or "logo" in u.lower() or "picsum" in u.lower(): continue
-                if "video" in typ or u.lower().endswith(".mp4"):
-                    return ("video", u)
-                if any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]):
-                    return ("photo", u)
+                if "video" in typ or u.lower().endswith(".mp4"): return ("video", u)
+                if any(x in u.lower() for x in [".jpg",".jpeg",".png",".webp"]): return ("photo", u)
         if entry.get("enclosures"):
             for e in entry["enclosures"]:
                 u = e.get("href","") or e.get("url","")
@@ -95,7 +125,6 @@ def get_real_media(entry):
     except: pass
     return (None, None)
 
-# ===== KDAILY WATERMARK - PHOTO =====
 def add_kdaily_to_photo(path):
     try:
         img = Image.open(path).convert("RGB")
@@ -110,7 +139,6 @@ def add_kdaily_to_photo(path):
         draw.rectangle([0,h-42,w,h], fill=(0,0,0))
         draw.text((15, h-34), "KDaily", fill=(255,255,0), font=font2)
         img.save(path, "JPEG", quality=90)
-        print("KDaily watermark added to photo")
         return path
     except Exception as e:
         print(f"Watermark photo error: {e}")
@@ -129,7 +157,6 @@ def download_photo(url):
         return add_kdaily_to_photo(fn)
     except: return None
 
-# ===== KDAILY WATERMARK - VIDEO =====
 def add_kdaily_to_video(input_path):
     if not shutil.which("ffmpeg"):
         print("ffmpeg not found - video will post without burn, caption still has KDaily")
@@ -140,7 +167,6 @@ def add_kdaily_to_video(input_path):
         subprocess.run(cmd, timeout=120, capture_output=True)
         if os.path.exists(output) and os.path.getsize(output) > 10000:
             os.remove(input_path)
-            print("KDaily watermark burned into video - monetization safe")
             return output
         return input_path
     except Exception as e:
@@ -172,37 +198,38 @@ TAGS = {
     "general": "#KDaily #KenyaTrending #Kenya #KenyasDaily",
 }
 
-# ===== NEW V2.2 - SERIOUS + ON-TOPIC CAPTION =====
-def get_context_and_question(cat, title):
-    if cat == "breaking":
-        return ("This is a developing situation. Authorities and witnesses are still confirming the full details, and the impact on those affected is being assessed.", "What more should be done to prevent such incidents?")
-    if cat in ["sifuna_odm", "gachagua", "nairobi_politics", "politics"]:
-        return ("This development has reignited debate in Kenya's political space. Supporters and critics are weighing in on what it means for leadership, alliances, and the road to 2027.", "Do you think this move strengthens or weakens their political standing?")
-    if cat in ["bungoma", "kitale"]:
-        return ("For residents on the ground, this is not just national news — it affects local leadership, development, and daily life in the county.", "What should leaders in this region prioritize right now?")
-    if cat == "sports":
-        return ("Kenyan sports continues to draw national attention, with fans closely following both performance on the field and decisions off it.", "What does this mean for Kenyan sports going forward?")
-    if cat == "economy":
-        return ("This has direct implications for the cost of living, businesses, and households across Kenya, at a time when many Kenyans are already feeling economic pressure.", "How will this affect ordinary Kenyans in your view?")
-    return ("This is a developing story in Kenya, with more details still emerging about what happened and what it means for those affected.", "What is your take on this development?")
-
-def make_caption(entry, cat, viral=False):
+# V2.3 - NO TEMPLATE. Real paragraphs only.
+def make_caption(entry, cat, paras, rss_summary, link, source):
     h = clean_title(entry.title)
-    summary = get_real_summary(entry)
     tags = TAGS.get(cat, "#KDaily #KenyaTrending #Kenya #KenyasDaily")
     if cat=="breaking": header = "KDaily | BREAKING NEWS"
     elif cat=="sports": header = "KDaily | SPORTS"
-    elif viral: header = "KDaily | TRENDING NOW"
     else: header = "KDaily | Kenya Trending"
-    
-    context, question = get_context_and_question(cat, h)
-    
-    # SERIOUS STRUCTURE: Header + Headline + Real Summary + Why It Matters + Question + Tags
+
+    body_paras = paras[:6]
+    if len(body_paras) < 3 and rss_summary:
+        sents = re.split(r'(?<=[.!?])\s+', rss_summary)
+        if len(sents) >= 4:
+            body_paras = [" ".join(sents[:2]), " ".join(sents[2:4])]
+            if len(sents) > 4:
+                body_paras.append(" ".join(sents[4:6]))
+
+    if not body_paras:
+        return None
+
+    quote = ""
+    for p in body_paras:
+        m = re.search(r'"([^"]{20,200})"', p)
+        if m:
+            quote = m.group(1)
+            break
+
     caption = f"{header}\n\n{h}\n\n"
-    if summary:
-        caption += f"{summary}\n\n"
-    caption += f"Why it matters: {context}\n\n"
-    caption += f"{question} Share your view in the comments — respectfully.\n\n"
+    for p in body_paras:
+        caption += f"{p}\n\n"
+    if quote:
+        caption += f'"{quote}"\n\n'
+    caption += f"Source: {source}\nRead full story: {link}\n\n"
     caption += f"{tags}\nFollow KDaily for verified updates."
     return caption
 
@@ -220,8 +247,8 @@ def post_video(path, caption):
     try: j=r.json(); return "id" in j and "error" not in j
     except: return False
 
-def post_text(caption):
-    r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed", data={"message":caption,"access_token":FB_TOKEN}, timeout=60)
+def post_text(caption, link):
+    r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed", data={"message":caption,"link":link,"access_token":FB_TOKEN}, timeout=60)
     print("FB Text:", r.text[:400])
     try: j=r.json(); return "id" in j and "error" not in j
     except: return False
@@ -232,7 +259,7 @@ def post_ad(ad):
     if photo and os.path.exists(photo):
         add_kdaily_to_photo(photo)
         return post_photo(photo, caption)
-    return post_text(caption)
+    return post_text(caption, ad.get("link",""))
 
 def main():
     try:
@@ -248,40 +275,43 @@ def main():
                     break
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
-    all_items=[]; title_counts={}
+
+    # Collect + sort by NEWEST published time
+    all_items = []
     for feed_url in FEEDS:
-        try: feed=feedparser.parse(feed_url)
+        try:
+            feed = feedparser.parse(feed_url)
         except: continue
-        for e in feed.entries[:8]:
+        for e in feed.entries[:6]:
             if not e.get("title") or not e.get("link"): continue
-            if "google" in e.link.lower(): continue
-            key = clean_title(e.title).lower()[:60]
-            title_counts[key]=title_counts.get(key,0)+1
-            all_items.append(e)
-    def score(e):
-        cat=get_category(e.title)
-        key=clean_title(e.title).lower()[:60]
-        s=title_counts.get(key,0)*10
-        if cat=="breaking": s+=20
-        if cat in ["sifuna_odm","nairobi_politics","bungoma","kitale"]: s+=5
-        if cat=="sports": s+=3
-        return s
-    all_items.sort(key=score, reverse=True)
+            if "google" in e.link.lower() and "news.google" in e.link.lower(): pass
+            pub = e.get("published_parsed", None)
+            all_items.append((pub, e))
+    all_items.sort(key=lambda x: x[0] or (0,)*9, reverse=True)
+
     posted=0; drafts=[]; seen=set()
-    for e in all_items:
-        if posted>=3: break
+    for _, e in all_items:
+        if posted>=2: break
         title=clean_title(e.title); link=e.link
         if title.lower() in seen: continue
         seen.add(title.lower())
+        if len(title) < 15: continue
         cat=get_category(title)
-        summary=get_real_summary(e)
-        if is_controversial(title, summary):
+        rss_summary=get_rss_summary(e)
+        if is_controversial(title, rss_summary):
             print(f"CONTROVERSIAL -> PENDING: {title}")
-            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":make_caption(e,cat),"status":"pending_review","reason":"controversial - approve manually"})
+            drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":f"{title}\n\n{rss_summary}","status":"pending_review","reason":"controversial - approve manually"})
             continue
-        viral = title_counts.get(title.lower()[:60],0) >= 2
-        caption=make_caption(e, cat, viral=viral)
-        mtype, murl = get_real_media(e)
+
+        source = e.get("source", {}).get("title","") or "Google News"
+        print(f"Trying: {title}")
+        paras, article_photo, article_video = fetch_real_article(link)
+        caption = make_caption(e, cat, paras, rss_summary, link, source)
+        if not caption or len(caption) < 400:
+            print(f"SKIP - too short / no real content: {title}")
+            continue
+
+        mtype, murl = get_real_media(e, article_photo, article_video)
         ok=False; used=""
         if mtype=="video" and murl:
             local=download_video(murl)
@@ -290,15 +320,17 @@ def main():
             local=download_photo(murl)
             if local: ok=post_photo(local, caption); used=local
         if not ok:
-            ok=post_text(caption)
+            ok=post_text(caption, link)
+
         if ok:
-            print(f"POSTED {'VIDEO+KDaily' if mtype=='video' else 'PHOTO+KDaily' if used else 'TEXT+KDaily'} {'VIRAL' if viral else ''}: {title}")
+            print(f"POSTED: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted"})
             posted+=1
         else:
             print(f"FAILED (check token): {title}")
+
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    print(f"Done V2.2 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.3 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

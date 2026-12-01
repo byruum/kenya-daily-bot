@@ -1,5 +1,6 @@
-# bot.py - Kenya's Daily V2.4 - LONG + REAL + POLITICS-FIRST - FIXED SKIP BUG
-# Fixed: Google News redirect, lower threshold, RSS fallback = no more Posted 0
+# bot.py - Kenya's Daily V2.5 - LONG + REAL + POLITICS-FIRST
+# Fixed V2.5: Narrow controversial list - alleged/accused/arrested are NORMAL news, not pending
+# Fixed V2.4: Google News redirect, lower threshold, RSS fallback = no more Posted 0
 # Keeps: KDaily watermark, controversial=pending, ad slot, real photo/video
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
@@ -29,7 +30,8 @@ FEEDS = [
     "https://www.standardmedia.co.ke/sports/rss",
 ]
 
-CONTROVERSIAL = ["accused","alleged","scandal","sex","rape","murder suspect","arrested for","corruption scandal","fake","exposed","leaked sex","defilement","assaulted"]
+# V2.5 FIX: Only extreme sexual/violent content goes to pending. Politics words like alleged/accused/arrested are NORMAL news, NOT controversial.
+CONTROVERSIAL = ["leaked sex","defilement","porn","sex video","child sex","rape victim identity"]
 
 def clean_title(t):
     t = html.unescape(t or "")
@@ -74,7 +76,6 @@ def fetch_real_article(link):
         headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0"}
         r = requests.get(link, timeout=20, headers=headers, allow_redirects=True)
         real_url = r.url
-        # If still Google News, try to extract real URL from page
         if "news.google.com" in real_url:
             m = re.search(r'https://(www\.)?(nation\.africa|the-star\.co\.ke|tuko\.co\.ke|citizen\.digital|standardmedia\.co\.ke|capitalfm\.co\.ke|kbc\.co\.ke|pulselive\.co\.ke)[^"\'\s]+', r.text)
             if m:
@@ -212,28 +213,22 @@ def make_caption(entry, cat, paras, rss_summary, link, source):
     if cat=="breaking": header = "KDaily | BREAKING NEWS"
     elif cat=="sports": header = "KDaily | SPORTS"
     else: header = "KDaily | Kenya Trending"
-
     body_paras = paras[:6]
-    # V2.4 FIX: If scraping failed, use FULL RSS summary as real body - DON'T SKIP
     if len(body_paras) < 2 and rss_summary:
         sents = re.split(r'(?<=[.!?])\s+', rss_summary)
         if len(sents) >= 2:
             mid = max(1, len(sents)//2)
             body_paras = [" ".join(sents[:mid]), " ".join(sents[mid:])]
-            # If RSS is still very long, split into 3
             if len(sents) > 6:
                 body_paras = [" ".join(sents[:2]), " ".join(sents[2:4]), " ".join(sents[4:6])]
-
     if not body_paras:
         return None
-
     quote = ""
     for p in body_paras:
         m = re.search(r'"([^"]{20,200})"', p)
         if m:
             quote = m.group(1)
             break
-
     caption = f"{header}\n\n{h}\n\n"
     for p in body_paras:
         caption += f"{p}\n\n"
@@ -285,7 +280,6 @@ def main():
                     break
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
-
     all_items = []
     for feed_url in FEEDS:
         try:
@@ -296,7 +290,6 @@ def main():
             pub = e.get("published_parsed", None)
             all_items.append((pub, e))
     all_items.sort(key=lambda x: x[0] or (0,)*9, reverse=True)
-
     posted=0; drafts=[]; seen=set()
     for _, e in all_items:
         if posted>=2: break
@@ -310,7 +303,6 @@ def main():
             print(f"CONTROVERSIAL -> PENDING: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":f"{title}\n\n{rss_summary}","status":"pending_review","reason":"controversial - approve manually"})
             continue
-
         source = e.get("source", {}).get("title","") or "Google News"
         print(f"Trying: {title}")
         paras, article_photo, article_video = fetch_real_article(link)
@@ -319,7 +311,6 @@ def main():
         if not caption or len(caption) < 200:
             print(f"SKIP - too short / no real content: {title}")
             continue
-
         mtype, murl = get_real_media(e, article_photo, article_video)
         ok=False; used=""
         if mtype=="video" and murl:
@@ -330,16 +321,14 @@ def main():
             if local: ok=post_photo(local, caption); used=local
         if not ok:
             ok=post_text(caption, link)
-
         if ok:
             print(f"POSTED: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted"})
             posted+=1
         else:
             print(f"FAILED (check token): {title}")
-
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    print(f"Done V2.4 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.5 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

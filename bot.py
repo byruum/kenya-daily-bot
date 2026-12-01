@@ -1,7 +1,5 @@
-# bot.py - Kenya's Daily V2.5 - LONG + REAL + POLITICS-FIRST
-# Fixed V2.5: Narrow controversial list - alleged/accused/arrested are NORMAL news, not pending
-# Fixed V2.4: Google News redirect, lower threshold, RSS fallback = no more Posted 0
-# Keeps: KDaily watermark, controversial=pending, ad slot, real photo/video
+# bot.py - Kenya's Daily V2.6 - FULL AUTO - 5 POSTS + NO REPEAT + REAL SOURCE
+# Fixed: 5 posts per run, anti-repeat history, real source name, narrow controversial
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
 from datetime import datetime
@@ -14,7 +12,6 @@ FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
 IG_ID = os.getenv("IG_USER_ID")
 
-# POLITICS + LATEST FIRST
 FEEDS = [
     "https://news.google.com/rss/search?q=Ruto+OR+Sifuna+OR+Gachagua+OR+ODM+OR+2027+election+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
     "https://news.google.com/rss/search?q=Infotrak+poll+Ruto+Sifuna+2027+OR+IEBC+Kenya&hl=en-KE&gl=KE&ceid=KE:en",
@@ -30,7 +27,6 @@ FEEDS = [
     "https://www.standardmedia.co.ke/sports/rss",
 ]
 
-# V2.5 FIX: Only extreme sexual/violent content goes to pending. Politics words like alleged/accused/arrested are NORMAL news, NOT controversial.
 CONTROVERSIAL = ["leaked sex","defilement","porn","sex video","child sex","rape victim identity"]
 
 def clean_title(t):
@@ -49,6 +45,23 @@ def get_category(title):
     if any(k in t for k in ["football","harambee","athletics","marathon","gor mahia","tusker","leopards","kenya cup","premier league","champions"]): return "sports"
     if any(k in t for k in ["shilling","fuel","price","economy","tax","m-pesa","bank","jobs","inflation"]): return "economy"
     return "general"
+
+def get_real_source(link, fallback):
+    # V2.6 FIX: Show real site, not "Google News"
+    l = link.lower()
+    if "nation.africa" in l: return "Nation"
+    if "the-star" in l: return "The Star"
+    if "tuko" in l: return "TUKO"
+    if "citizen.digital" in l: return "Citizen Digital"
+    if "standardmedia" in l: return "The Standard"
+    if "capitalfm" in l or "capitalfm.africa" in l: return "Capital FM"
+    if "kbc" in l: return "KBC"
+    if "pulselive" in l: return "Pulse Live"
+    if "k24" in l: return "K24"
+    if "ntv" in l: return "NTV Kenya"
+    if "ktn" in l: return "KTN News"
+    if fallback and fallback != "Google News": return fallback
+    return "Kenya News"
 
 def is_controversial(title, summary):
     txt = (title + " " + summary).lower()
@@ -71,7 +84,6 @@ def get_rss_summary(entry):
     return txt
 
 def fetch_real_article(link):
-    """V2.4 FIX: Follow Google News redirect + lower threshold"""
     try:
         headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0"}
         r = requests.get(link, timeout=20, headers=headers, allow_redirects=True)
@@ -80,8 +92,7 @@ def fetch_real_article(link):
             m = re.search(r'https://(www\.)?(nation\.africa|the-star\.co\.ke|tuko\.co\.ke|citizen\.digital|standardmedia\.co\.ke|capitalfm\.co\.ke|kbc\.co\.ke|pulselive\.co\.ke)[^"\'\s]+', r.text)
             if m:
                 real_url = m.group(0)
-                try:
-                    r = requests.get(real_url, timeout=20, headers=headers)
+                try: r = requests.get(real_url, timeout=20, headers=headers)
                 except: pass
         page = r.text
         photo = None
@@ -280,22 +291,34 @@ def main():
                     break
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
+
+    # V2.6: Load history - don't repeat
+    posted_history = set()
+    if os.path.exists("posted_history.json"):
+        try:
+            with open("posted_history.json") as f: posted_history = set(json.load(f))
+        except: pass
+
     all_items = []
     for feed_url in FEEDS:
         try:
             feed = feedparser.parse(feed_url)
         except: continue
-        for e in feed.entries[:6]:
+        for e in feed.entries[:10]:
             if not e.get("title") or not e.get("link"): continue
             pub = e.get("published_parsed", None)
             all_items.append((pub, e))
     all_items.sort(key=lambda x: x[0] or (0,)*9, reverse=True)
+
     posted=0; drafts=[]; seen=set()
     for _, e in all_items:
-        if posted>=2: break
+        if posted>=5: break
         title=clean_title(e.title); link=e.link
         if title.lower() in seen: continue
         seen.add(title.lower())
+        if title.lower() in posted_history:
+            print(f"SKIP - already posted before: {title}")
+            continue
         if len(title) < 15: continue
         cat=get_category(title)
         rss_summary=get_rss_summary(e)
@@ -303,13 +326,14 @@ def main():
             print(f"CONTROVERSIAL -> PENDING: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":f"{title}\n\n{rss_summary}","status":"pending_review","reason":"controversial - approve manually"})
             continue
-        source = e.get("source", {}).get("title","") or "Google News"
-        print(f"Trying: {title}")
+        raw_source = e.get("source", {}).get("title","") or "Google News"
+        source = get_real_source(link, raw_source)
+        print(f"Trying: {title} | Source: {source}")
         paras, article_photo, article_video = fetch_real_article(link)
-        print(f"  -> Got {len(paras)} paras from article, RSS len={len(rss_summary)}")
+        print(f"  -> Got {len(paras)} paras, RSS len={len(rss_summary)}")
         caption = make_caption(e, cat, paras, rss_summary, link, source)
         if not caption or len(caption) < 200:
-            print(f"SKIP - too short / no real content: {title}")
+            print(f"SKIP - too short: {title}")
             continue
         mtype, murl = get_real_media(e, article_photo, article_video)
         ok=False; used=""
@@ -325,10 +349,13 @@ def main():
             print(f"POSTED: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted"})
             posted+=1
+            posted_history.add(title.lower())
         else:
             print(f"FAILED (check token): {title}")
+
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    print(f"Done V2.5 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    with open("posted_history.json","w") as f: json.dump(list(posted_history)[-200:], f, indent=2)
+    print(f"Done V2.6 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

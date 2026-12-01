@@ -1,7 +1,12 @@
 name: Kenya Daily Bot
 on:
   schedule:
-    - cron: '0 */3 * * *'
+    # 5x a day EAT: 7am, 10am, 1pm, 4pm, 7pm = 04, 07, 10, 13, 16 UTC
+    - cron: '0 4 * * *'
+    - cron: '0 7 * * *'
+    - cron: '0 10 * * *'
+    - cron: '0 13 * * *'
+    - cron: '0 16 * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -24,21 +29,27 @@ jobs:
       - name: Install Python deps
         run: pip install feedparser requests Pillow
 
-      - name: Run KDaily Bot V2.1
+      - name: Run KDaily Bot V2.6 - Post 5 + No Repeat
         run: python bot.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
 
-      - name: Save drafts.json + images + videos
+      - name: Run KDaily Auto Reply V2.0 - Reply to comments
+        run: python reply.py
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+
+      - name: Save drafts + history + replied + images + videos
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
-          git add drafts.json images/ videos/ || true
+          git add drafts.json posted_history.json replied_comments.json ads.json images/ videos/ || true
           git stash || true
           git pull --rebase origin main || true
           git stash pop || true
-          git add drafts.json images/ videos/ || true
-          git commit -m "Update KDaily V2.1 drafts" || echo "Nothing to commit"
+          git add drafts.json posted_history.json replied_comments.json ads.json images/ videos/ || true
+          git commit -m "Update KDaily V2.6 drafts + history + replies" || echo "Nothing to commit"
           git push origin main || true

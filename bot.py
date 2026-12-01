@@ -1,5 +1,6 @@
-# bot.py - Kenya's Daily V2.6 - FULL AUTO - 5 POSTS + NO REPEAT + REAL SOURCE
-# Fixed: 5 posts per run, anti-repeat history, real source name, narrow controversial
+# bot.py - Kenya's Daily V2.7 - ONE FILE - 5 TOTAL PER DAY + WEEKLY PROGRESS
+# 1 post per run x 5 runs (7am,10am,1pm,4pm,7pm EAT) = 5/day = 35/week
+# Auto-updates weekly_progress.json + PROGRESS.md so every real post counts
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
 from datetime import datetime
@@ -47,14 +48,13 @@ def get_category(title):
     return "general"
 
 def get_real_source(link, fallback):
-    # V2.6 FIX: Show real site, not "Google News"
     l = link.lower()
     if "nation.africa" in l: return "Nation"
     if "the-star" in l: return "The Star"
     if "tuko" in l: return "TUKO"
     if "citizen.digital" in l: return "Citizen Digital"
     if "standardmedia" in l: return "The Standard"
-    if "capitalfm" in l or "capitalfm.africa" in l: return "Capital FM"
+    if "capitalfm" in l: return "Capital FM"
     if "kbc" in l: return "KBC"
     if "pulselive" in l: return "Pulse Live"
     if "k24" in l: return "K24"
@@ -277,6 +277,39 @@ def post_ad(ad):
         return post_photo(photo, caption)
     return post_text(caption, ad.get("link",""))
 
+def update_weekly_progress(drafts):
+    try:
+        progress_file = "weekly_progress.json"
+        if os.path.exists(progress_file):
+            with open(progress_file) as f: progress = json.load(f)
+        else:
+            progress = {"week_start": datetime.now().strftime("%Y-%m-%d"), "total_posts": 0, "posts": []}
+        try:
+            old = datetime.strptime(progress.get("week_start", datetime.now().strftime("%Y-%m-%d")), "%Y-%m-%d")
+            if datetime.now().weekday() == 0 and (datetime.now() - old).days >= 7:
+                progress = {"week_start": datetime.now().strftime("%Y-%m-%d"), "total_posts": 0, "posts": []}
+        except: pass
+        for d in drafts:
+            if d.get('status') == 'posted':
+                if any(p['title'] == d['title'] for p in progress["posts"]):
+                    continue
+                progress["posts"].append({"date": d['date'], "title": d['title'], "link": d['link'], "category": d['category']})
+        progress["total_posts"] = len(progress["posts"])
+        with open(progress_file, "w") as f: json.dump(progress, f, indent=2)
+        with open("PROGRESS.md", "w") as f:
+            f.write(f"# KDaily Weekly Progress Challenge\n\n")
+            f.write(f"**Week Starting:** {progress['week_start']}\n\n")
+            f.write(f"**Total Real Posts:** {progress['total_posts']} / 35 (5 per day x 7 days)\n\n")
+            pct = int(progress['total_posts']/35*100) if progress['total_posts'] <= 35 else 100
+            f.write(f"**Progress:** {'█' * int(pct/5)} {pct}%\n\n")
+            f.write(f"## Latest Posts (Real, Auto-Counted)\n\n")
+            for p in reversed(progress["posts"][-30:]):
+                f.write(f"- [{p['date']}] {p['title']} - {p['category']} - [Link]({p['link']})\n")
+            f.write(f"\n*Auto-updated by KDaily Bot - No manual counting*\n")
+        print(f"Progress Updated: {progress['total_posts']} / 35")
+    except Exception as e:
+        print(f"Progress update error: {e}")
+
 def main():
     try:
         if os.path.exists("drafts.json"): os.remove("drafts.json"); print("Deleted old drafts.json")
@@ -291,14 +324,11 @@ def main():
                     break
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
-
-    # V2.6: Load history - don't repeat
     posted_history = set()
     if os.path.exists("posted_history.json"):
         try:
             with open("posted_history.json") as f: posted_history = set(json.load(f))
         except: pass
-
     all_items = []
     for feed_url in FEEDS:
         try:
@@ -309,15 +339,14 @@ def main():
             pub = e.get("published_parsed", None)
             all_items.append((pub, e))
     all_items.sort(key=lambda x: x[0] or (0,)*9, reverse=True)
-
     posted=0; drafts=[]; seen=set()
     for _, e in all_items:
-        if posted>=5: break
+        if posted>=1: break
         title=clean_title(e.title); link=e.link
         if title.lower() in seen: continue
         seen.add(title.lower())
         if title.lower() in posted_history:
-            print(f"SKIP - already posted before: {title}")
+            print(f"SKIP - already posted: {title}")
             continue
         if len(title) < 15: continue
         cat=get_category(title)
@@ -352,10 +381,10 @@ def main():
             posted_history.add(title.lower())
         else:
             print(f"FAILED (check token): {title}")
-
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
     with open("posted_history.json","w") as f: json.dump(list(posted_history)[-200:], f, indent=2)
-    print(f"Done V2.6 KDaily. Posted {posted}, Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    update_weekly_progress(drafts)
+    print(f"Done V2.7 KDaily. Posted {posted} this run (5 total/day), Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

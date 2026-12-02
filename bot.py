@@ -1,6 +1,7 @@
-# bot.py - Kenya's Daily V2.8 - ONE FILE - 5 TOTAL/DAY = POSTS + REELS + STORIES
+# bot.py - Kenya's Daily V2.9 - ONE FILE - 5 TOTAL/DAY = POSTS + REELS + STORIES
 # 7am POST | 10am REEL | 1pm POST | 4pm STORY | 7pm POST (EAT)
 # 1 per run = 5/day = 35/week. Auto-updates weekly_progress.json + PROGRESS.md
+# FIX V2.9: NO REPEAT - checks history + weekly_progress + link
 
 import feedparser, json, os, random, requests, re, subprocess, shutil, html
 from datetime import datetime
@@ -33,6 +34,12 @@ CONTROVERSIAL = ["leaked sex","defilement","porn","sex video","child sex","rape 
 def clean_title(t):
     t = html.unescape(t or "")
     return t.rsplit(" - ", 1)[0].strip() if " - " in t else t.strip()
+
+def normalize_title(t):
+    t = (t or "").lower()
+    t = re.sub(r'[^a-z0-9 ]', '', t)
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
 
 def get_category(title):
     t = title.lower()
@@ -397,7 +404,7 @@ def update_weekly_progress(drafts):
 
 def main():
     post_type = get_post_type_for_this_run()
-    print(f"V2.8 Run Type: {post_type.upper()} (UTC hour {datetime.utcnow().hour})")
+    print(f"V2.9 Run Type: {post_type.upper()} (UTC hour {datetime.utcnow().hour})")
     try:
         if os.path.exists("drafts.json"): os.remove("drafts.json"); print("Deleted old drafts.json")
     except: pass
@@ -411,11 +418,25 @@ def main():
                     break
             with open("ads.json","w") as f: json.dump(ads,f,indent=2)
         except Exception as e: print(f"Ad error: {e}")
+    # V2.9 FIX: Load history from BOTH files + normalize
     posted_history = set()
+    posted_links = set()
     if os.path.exists("posted_history.json"):
         try:
-            with open("posted_history.json") as f: posted_history = set(json.load(f))
+            with open("posted_history.json") as f:
+                for item in json.load(f):
+                    posted_history.add(normalize_title(item))
+                    posted_history.add(item.lower())
         except: pass
+    if os.path.exists("weekly_progress.json"):
+        try:
+            with open("weekly_progress.json") as f: wp = json.load(f)
+            for p in wp.get("posts", []):
+                posted_history.add(normalize_title(p.get("title","")))
+                posted_history.add(p.get("title","").lower())
+                if p.get("link"): posted_links.add(p.get("link"))
+        except: pass
+    print(f"Loaded history: {len(posted_history)} titles, {len(posted_links)} links - will skip repeats")
     all_items = []
     for feed_url in FEEDS:
         try:
@@ -430,9 +451,10 @@ def main():
     for _, e in all_items:
         if posted>=1: break
         title=clean_title(e.title); link=e.link
-        if title.lower() in seen: continue
-        seen.add(title.lower())
-        if title.lower() in posted_history:
+        norm = normalize_title(title)
+        if norm in seen: continue
+        seen.add(norm)
+        if norm in posted_history or title.lower() in posted_history or link in posted_links:
             print(f"SKIP - already posted: {title}")
             continue
         if len(title) < 15: continue
@@ -489,13 +511,15 @@ def main():
             print(f"POSTED [{post_type}]: {title}")
             drafts.append({"date":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"title":title,"link":link,"category":cat,"facebook":caption,"image":used,"status":"posted","post_type":post_type})
             posted+=1
+            posted_history.add(norm)
             posted_history.add(title.lower())
+            posted_links.add(link)
         else:
             print(f"FAILED (check token): {title}")
     with open("drafts.json","w") as f: json.dump(drafts,f,indent=2)
-    with open("posted_history.json","w") as f: json.dump(list(posted_history)[-200:], f, indent=2)
+    with open("posted_history.json","w") as f: json.dump(sorted(list(posted_history))[-200:], f, indent=2)
     update_weekly_progress(drafts)
-    print(f"Done V2.8 KDaily. Posted {posted} [{post_type}] this run (5 total/day), Pending {len([d for d in drafts if d['status']=='pending_review'])}")
+    print(f"Done V2.9 KDaily. Posted {posted} [{post_type}] this run (5 total/day), Pending {len([d for d in drafts if d['status']=='pending_review'])}")
 
 if __name__=="__main__":
     main()

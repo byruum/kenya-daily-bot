@@ -1,4 +1,4 @@
-# KDaily wake up fix A - force GitHub to resume schedule
+# KDaily wake up fix B - no stash, fix repeat bug
 name: Kenya Daily Bot
 on:
   schedule:
@@ -47,10 +47,7 @@ jobs:
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
-          git add drafts.json posted_history.json replied_comments.json ads.json weekly_progress.json PROGRESS.md images/ videos/ || true
-          git stash || true
           git pull --rebase origin main || true
-          git stash pop || true
           git add drafts.json posted_history.json replied_comments.json ads.json weekly_progress.json PROGRESS.md images/ videos/ || true
           git commit -m "Update KDaily V2.7 drafts + history + replies + progress" || echo "Nothing to commit"
           git push origin main || true

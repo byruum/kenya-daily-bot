@@ -1,3 +1,4 @@
+# KDaily wake up fix A - force GitHub to resume schedule
 name: Kenya Daily Bot
 on:
   schedule:

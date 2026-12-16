@@ -1,13 +1,16 @@
-# KDaily wake up fix B - no stash, fix repeat bug
+# KDaily wake up fix B - V3.2 - 8x a day
 name: Kenya Daily Bot
 on:
   schedule:
-    # 5x a day EAT: 7am, 10am, 1pm, 4pm, 7pm = 04, 07, 10, 13, 16 UTC
-    - cron: '0 4 * * *'
+    # 8x a day EAT: 6am, 8am, 10am, 12pm, 2pm, 4pm, 6pm, 8pm = 03, 05, 07, 09, 11, 13, 15, 17 UTC
+    - cron: '0 3 * * *'
+    - cron: '0 5 * * *'
     - cron: '0 7 * * *'
-    - cron: '0 10 * * *'
+    - cron: '0 9 * * *'
+    - cron: '0 11 * * *'
     - cron: '0 13 * * *'
-    - cron: '0 16 * * *'
+    - cron: '0 15 * * *'
+    - cron: '0 17 * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,36 +21,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      # KDaily - Needed to burn KDaily text into videos for monetization
       - name: Install ffmpeg for KDaily video watermark
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
       - name: Install Python deps
         run: pip install feedparser requests Pillow
-
-      - name: Run KDaily Bot V2.7 - 1 per run = 5 total/day + Progress
+      - name: Run KDaily Bot V3.2 - 1 per run = 8 total/day + Progress
         run: python bot.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
-
       - name: Run KDaily Auto Reply V2.0 - Reply to comments
         run: python reply.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-
       - name: Save drafts + history + replied + progress + images + videos
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
           git pull --rebase origin main || true
           git add drafts.json posted_history.json replied_comments.json ads.json weekly_progress.json PROGRESS.md images/ videos/ || true
-          git commit -m "Update KDaily V2.7 drafts + history + replies + progress" || echo "Nothing to commit"
+          git commit -m "Update KDaily V3.2 drafts + history + replies + progress" || echo "Nothing to commit"
           git push origin main || true

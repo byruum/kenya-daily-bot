@@ -1,6 +1,6 @@
-# bot.py - Kenya's Daily V4.4 - POSTS, NO REPEAT, USES RSS WHEN BLOCKED
-import feedparser, json, os, requests, re, html
-from datetime import datetime
+# bot.py - Kenya's Daily V4.5 - LATEST ONLY, NO REPEAT, NO PHOTO CREDIT
+import feedparser, json, os, requests, re, html, time
+from datetime import datetime, timezone, timedelta
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
 os.makedirs("images", exist_ok=True)
@@ -19,13 +19,7 @@ FEEDS = [
     "https://www.standardmedia.co.ke/rss/",
 ]
 
-BLOCKED_PHRASES = [
-    "automated queries", "can't process your request", "to protect our users",
-    "unusual traffic", "verify you are human", "are you a robot", "captcha",
-    "please verify", "access denied", "403 forbidden", "enable javascript",
-    "enable cookies", "but your computer", "your computer or network",
-    "sending automated", "we can't process"
-]
+BLOCKED_PHRASES = ["automated queries", "can't process your request", "to protect our users", "unusual traffic", "verify you are human", "are you a robot", "captcha", "please verify", "access denied", "403 forbidden", "enable javascript", "enable cookies", "but your computer", "your computer or network", "sending automated", "we can't process"]
 def is_blocked_text(s):
     return any(p in (s or "").lower() for p in BLOCKED_PHRASES)
 
@@ -75,6 +69,16 @@ def fix_sentence(s):
     s = re.sub(r'Ksh\.?\s*', 'KSh ', s, flags=re.IGNORECASE)
     return s
 
+def is_junk_para(txt):
+    low = txt.lower().strip()
+    # Photo credits, captions, single year, single word fragments - from your screenshot
+    if low.startswith(("photo by", "photo:", "image by", "caption:", "credit:", "courtesy")): return True
+    if low in ["2026.", "2025.", "2026", "facebook.", "- facebook.", "photo by wasidia freshwin. - facebook."]: return True
+    if re.match(r'^\d{4}\.?$', low): return True
+    if len(txt) < 40: return True
+    if "facebook." in low and len(txt) < 60: return True
+    return False
+
 def fetch_article(link):
     try:
         r = requests.get(link, timeout=20, headers={"User-Agent":"Mozilla/5.0"}, allow_redirects=True)
@@ -92,9 +96,11 @@ def fetch_article(link):
         for p in paras:
             txt = clean_html(p)
             if is_blocked_text(txt): continue
+            if is_junk_para(txt): continue
             if txt.lower().startswith(("kna", "kenya news agency", "by ", "photo:", "caption:")): continue
-            if len(txt) < 40: continue
             if any(x in txt.lower() for x in ["subscribe","newsletter","advertisement","cookie","follow us","read also","copyright","appeared first"]): continue
+            # DEDUP paras - don't add same para twice
+            if any(txt.lower()[:60] in x.lower() for x in out): continue
             if txt in out: continue
             out.append(txt)
             if len(out) >= 5: break
@@ -108,20 +114,19 @@ def overlap(a, b):
     return len(wa & wb) / max(1, min(len(wa), len(wb)))
 
 def get_sentences(title, paras, rss):
-    # V4.4 FIX: Try article first, then RSS - never return empty if RSS has info
     candidates = []
     for p in paras:
-        if is_blocked_text(p): continue
+        if is_blocked_text(p) or is_junk_para(p): continue
         candidates.extend(re.split(r'(?<=[.!?])\s+', p))
-    # If article blocked / empty, use RSS description - THIS WAS MISSING IN V4.3
     if not candidates and rss and not is_blocked_text(rss):
-        candidates.extend(re.split(r'(?<=[.!?])\s+', rss))
+        # Clean RSS too - remove photo credit from RSS
+        rss_clean = re.sub(r'Photo by[^.]*\.', '', rss, flags=re.IGNORECASE)
+        candidates.extend(re.split(r'(?<=[.!?])\s+', rss_clean))
     out = []
     for s in candidates:
         s_clean = fix_sentence(s)
         if len(s_clean) < 40: continue
-        if is_blocked_text(s_clean): continue
-        # V4.4: Relaxed from 0.45 to 0.65 - allow similar but not identical
+        if is_blocked_text(s_clean) or is_junk_para(s_clean): continue
         if overlap(s_clean, title) > 0.65: continue
         if any(overlap(s_clean, x) > 0.65 for x in out): continue
         out.append(s_clean)
@@ -152,13 +157,11 @@ def pick_voice(low):
 def build_human_post(entry, paras, rss):
     title = fix_sentence(clean_title(entry.title))
     full = " ".join(paras) if paras else rss
-    if is_blocked_text(full):
-        return None
+    if is_blocked_text(full): return None
     low = (title + " " + full).lower()
     voice = pick_voice(low)
     figures = extract_figures(full)
     quote = extract_quote(paras)
-    # V4.4: Need only 1 good sentence, not 2 - that's why V4.3 posted 0
     new_sents = get_sentences(title, paras, rss)
     if len(new_sents) < 1:
         print(f"SKIP - NO GOOD DETAIL: {title}")
@@ -233,8 +236,18 @@ def post_text(caption):
     try: return "id" in r.json()
     except: return False
 
+def get_pub_time(entry):
+    # V4.5: Get real publish time for sorting
+    try:
+        if entry.get("published_parsed"):
+            return datetime.fromtimestamp(time.mktime(entry.published_parsed), tz=timezone.utc)
+        if entry.get("updated_parsed"):
+            return datetime.fromtimestamp(time.mktime(entry.updated_parsed), tz=timezone.utc)
+    except: pass
+    return None
+
 def main():
-    print("V4.4 POSTS - RSS FALLBACK + RELAXED")
+    print("V4.5 LATEST ONLY - 24H FILTER + SORT BY DATE")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -242,12 +255,25 @@ def main():
                 for x in json.load(f): history.add(normalize_title(x))
         except: pass
     all_items = []
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=24)  # ONLY last 24 hours - Oct 19 story is 58 days old, will be skipped
     for url in FEEDS:
         try:
             feed = feedparser.parse(url)
-            for e in feed.entries[:10]:
-                if e.get("title") and e.get("link"): all_items.append(e)
+            for e in feed.entries[:15]:
+                if e.get("title") and e.get("link"):
+                    pub = get_pub_time(e)
+                    # If we know date and it's older than 24h, skip it - no more old news
+                    if pub and pub < cutoff:
+                        print(f"SKIP - OLD ({pub.date()}): {clean_title(e.title)[:60]}")
+                        continue
+                    # Store pub time for sorting
+                    e["_pub"] = pub or datetime.min.replace(tzinfo=timezone.utc)
+                    all_items.append(e)
         except: pass
+    # V4.5: SORT NEWEST FIRST - not feed order
+    all_items.sort(key=lambda x: x.get("_pub", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+    print(f"Found {len(all_items)} fresh items (last 24h), newest first: {[clean_title(x.title)[:40] for x in all_items[:3]]}")
     posted = 0
     for e in all_items:
         if posted >= 1: break
@@ -260,7 +286,7 @@ def main():
         paras, photo_url = fetch_article(e.link)
         caption = build_human_post(e, paras, rss)
         if not caption: continue
-        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "Kenya News Agency", "KNA", "automated queries", "to protect our users", "can't process your request", "but your computer"]:
+        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "Kenya News Agency", "KNA", "automated queries", "to protect our users", "can't process your request", "but your computer", "Photo by"]:
             caption = caption.replace(bad, "").strip()
         caption = re.sub(r'\n{3,}', '\n\n', caption)
         if is_blocked_text(caption): continue
@@ -272,9 +298,9 @@ def main():
         if ok:
             history.add(normalize_title(title))
             with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-300:], f, indent=2)
-            print(f"POSTED: {title}")
+            print(f"POSTED: {title} - Published: {e.get('_pub')}")
             posted = 1
-    if posted == 0: print("NO POST - No story passed checks.")
+    if posted == 0: print("NO POST - No fresh story in last 24h passed checks. Better nothing than old news.")
     print(f"Done. Posted {posted}")
 
 if __name__ == "__main__":

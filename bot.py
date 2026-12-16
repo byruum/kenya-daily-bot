@@ -1,4 +1,4 @@
-# bot.py - Kenya's Daily V4.1 - HUMAN, NO LABELS, NO CATCHPHRASE, NO REPEAT, NO KNA
+# bot.py - Kenya's Daily V4.2 - HUMAN FORMAT + BLOCKED PAGE FIX
 import feedparser, json, os, requests, re, html, random
 from datetime import datetime
 from io import BytesIO
@@ -18,6 +18,17 @@ FEEDS = [
     "https://www.the-star.co.ke/rss",
     "https://www.standardmedia.co.ke/rss/",
 ]
+
+BLOCKED_PHRASES = [
+    "automated queries", "can't process your request", "to protect our users",
+    "unusual traffic", "verify you are human", "are you a robot", "captcha",
+    "please verify", "access denied", "403 forbidden", "enable javascript",
+    "enable cookies", "but your computer", "your computer or network",
+    "sending automated", "we can't process"
+]
+
+def is_blocked_text(s):
+    return any(p in (s or "").lower() for p in BLOCKED_PHRASES)
 
 def strip_kna(t):
     if not t: return ""
@@ -51,9 +62,22 @@ def clean_html(s):
     s = strip_kna(s)
     return s
 
+def fix_sentence(s):
+    s = strip_kna((s or "").strip())
+    if not s: return ""
+    s = re.sub(r'^(but|and|so|because)\s+', '', s, flags=re.IGNORECASE)
+    s = s[0].upper() + s[1:] if len(s) > 1 else s.upper()
+    if not s.endswith(('.', '!', '?')):
+        s += '.'
+    s = re.sub(r'Ksh\.?\s*', 'KSh ', s, flags=re.IGNORECASE)
+    return s
+
 def fetch_article(link):
     try:
         r = requests.get(link, timeout=20, headers={"User-Agent":"Mozilla/5.0"}, allow_redirects=True)
+        if r.status_code in [403, 429, 503] or is_blocked_text(r.text[:3000]):
+            print(f"BLOCKED PAGE - skipping: {link}")
+            return [], None
         page = r.text
         photo = None
         m = re.search(r'property="og:image"\s+content="([^"]+)"', page)
@@ -65,6 +89,7 @@ def fetch_article(link):
         out = []
         for p in paras:
             txt = clean_html(p)
+            if is_blocked_text(txt): continue
             if txt.lower().startswith(("kna", "by ", "photo:", "caption:")): continue
             if len(txt) < 60: continue
             if any(x in txt.lower() for x in ["subscribe","newsletter","advertisement","cookie","follow us","read also","copyright","appeared first"]): continue
@@ -75,16 +100,17 @@ def fetch_article(link):
     except: return [], None
 
 def dedup_sentences(title, paras):
-    # STRONG dedup - 30% overlap = repetition, skip it
     used_words = set(normalize_title(title).split())
     out = []
     for p in paras:
+        if is_blocked_text(p): continue
         sents = re.split(r'(?<=[.!?])\s+', p)
         for s in sents:
-            s_clean = strip_kna(s.strip())
-            if len(s_clean) < 40: continue
+            s_clean = fix_sentence(s)
+            if len(s_clean) < 60: continue
+            if is_blocked_text(s_clean): continue
             s_words = set(normalize_title(s_clean).split())
-            if s_words and len(s_words & used_words) / max(1, len(s_words)) > 0.3:
+            if s_words and len(s_words & used_words) / max(1, len(s_words)) > 0.45:
                 continue
             out.append(s_clean)
             used_words.update(s_words)
@@ -114,79 +140,68 @@ def pick_voice(low):
     return "aoko"
 
 def build_human_post(entry, paras, rss):
-    title = clean_title(entry.title)
-    if title.upper().startswith("KNA"):
-        title = strip_kna(title)
+    title = fix_sentence(clean_title(entry.title))
     full = " ".join(paras) if paras else rss
+    if is_blocked_text(full):
+        print(f"SKIP - BLOCKED PAGE: {title}")
+        return None
     low = (title + " " + full).lower()
     voice = pick_voice(low)
     figures = extract_figures(full)
     quote = extract_quote(paras)
-
     new_sents = dedup_sentences(title, paras)
-    if len(new_sents) < 2 and rss:
+    new_sents = [s for s in new_sents if not is_blocked_text(s)]
+    if len(new_sents) < 2 and rss and not is_blocked_text(rss):
         rss_sents = re.split(r'(?<=[.!?])\s+', rss)
         for s in rss_sents:
-            s = strip_kna(s.strip())
-            if len(s) > 40 and s not in new_sents:
-                if normalize_title(s)[:30] not in normalize_title(title)[:30]:
-                    new_sents.append(s)
+            s2 = fix_sentence(s)
+            if len(s2) > 60 and s2 not in new_sents and not is_blocked_text(s2):
+                if normalize_title(s2)[:30] not in normalize_title(title)[:30]:
+                    new_sents.append(s2)
             if len(new_sents) >= 3: break
-    if not new_sents:
-        print(f"SKIP - ALL REPETITION: {title}")
+    if len(new_sents) < 2:
+        print(f"SKIP - NO GOOD DETAIL: {title}")
         return None
-
-    detail = strip_kna(new_sents[0])
-    detail2 = strip_kna(new_sents[1]) if len(new_sents) > 1 else ""
-    detail3 = strip_kna(new_sents[2]) if len(new_sents) > 2 else ""
-
-    # Get recovered / quote WITHOUT labels - just the info itself
+    detail = new_sents[0]
+    detail2 = new_sents[1] if len(new_sents) > 1 else ""
+    detail3 = new_sents[2] if len(new_sents) > 2 else ""
     recovered = ""
     m = re.search(r'(recovered|seized|found with|confiscated)[^.]{10,150}', full, re.IGNORECASE)
     if m:
-        rec = strip_kna(m.group(0).strip())
-        # Only add if not already in detail
+        rec = fix_sentence(m.group(0).strip())
         already = (detail + " " + detail2).lower()
-        if rec.lower()[:30] not in already:
+        if rec.lower()[:30] not in already and not is_blocked_text(rec):
             recovered = rec
-
-    # Build - NO labels, NO catchphrase
+    # Build - NO labels, NO catchphrase, CLEAN FORMAT
     if voice == "aoko":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\n{detail2}"
         if quote: post += f"\n\n\"{quote}\""
-        if recovered: post += f"\n\n{recovered}."
+        if recovered: post += f"\n\n{recovered}"
         return post
-
     if voice == "nyakundi":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\n{detail2}"
         if detail3: post += f"\n\n{detail3}"
-        if recovered: post += f"\n\n{recovered}."
-        if figures:
-            post += f"\n\n{', '.join(figures)}."
+        if recovered: post += f"\n\n{recovered}"
+        if figures: post += f"\n\n{', '.join(figures)}."
         if quote: post += f"\n\n\"{quote}\""
         return post
-
     if voice == "data":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\n{detail2}"
-        if figures:
-            post += f"\n\n{', '.join(figures)}."
+        if figures: post += f"\n\n{', '.join(figures)}."
         return post
-
     if voice == "pauline":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\nIn simple terms, {detail2[0].lower() + detail2[1:] if detail2 else ''}"
-        if recovered: post += f"\n\n{recovered}."
+        if recovered: post += f"\n\n{recovered}"
         return post
-
     if voice == "human":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\n{detail2}"
         post += "\n\nRest in peace."
         return post
-
     return f"{title}\n\n{detail}"
 
 def download_photo(url):
@@ -220,7 +235,7 @@ def post_text(caption):
     except: return False
 
 def main():
-    print("V4.1 HUMAN NO LABELS NO CATCHPHRASE")
+    print("V4.2 HUMAN FORMAT + BLOCKED FIX")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -244,10 +259,12 @@ def main():
         paras, photo_url = fetch_article(e.link)
         caption = build_human_post(e, paras, rss)
         if not caption: continue
-        # Final safety - if banned phrases still slip through, strip them
-        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "KNA"]:
+        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "KNA", "automated queries", "to protect our users", "can't process your request", "but your computer"]:
             caption = caption.replace(bad, "").strip()
         caption = re.sub(r'\n{3,}', '\n\n', caption)
+        if is_blocked_text(caption):
+            print(f"SKIP - BLOCKED IN FINAL: {title}")
+            continue
         ok = False
         if photo_url:
             local = download_photo(photo_url)
@@ -258,7 +275,7 @@ def main():
             with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-200:], f, indent=2)
             print(f"POSTED: {title}")
             posted = 1
-    if posted == 0: print("NO POST - No story passed checks. Better nothing than AI filler.")
+    if posted == 0: print("NO POST - No story passed checks. Better nothing than blocked page.")
     print(f"Done. Posted {posted}")
 
 if __name__ == "__main__":

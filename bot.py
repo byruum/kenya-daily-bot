@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily V3.7 - ONE VOICE PER POST - Authentic, Human, Ruthless, Careless
-import feedparser, json, os, requests, re, html
+# bot.py - Kenya's Daily V3.9 - HUMAN, NO REPETITION, NO TEMPLATE, NO KNA
+import feedparser, json, os, requests, re, html, random
 from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
@@ -19,18 +19,42 @@ FEEDS = [
     "https://www.standardmedia.co.ke/rss/",
 ]
 
+def strip_kna(t):
+    # Remove KNA / agency stamp from start - this is the fix
+    if not t: return ""
+    t = t.strip()
+    # KNA, KBC, KNA - Thika, KNA: Thika, etc.
+    t = re.sub(r'^(KNA|KBC|KTN|NTV|Citizen|The Star|Standard)\s*[-|:–—]\s*', '', t, flags=re.IGNORECASE)
+    # KNA on its own at start
+    t = re.sub(r'^KNA\s+', '', t, flags=re.IGNORECASE)
+    # "By John Kamau -" byline at start
+    t = re.sub(r'^By\s+[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}\s*[-|:–—]\s*', '', t)
+    # "Thika, Dec 15 -" dateline at start
+    t = re.sub(r'^[A-Z][a-z]+,\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\s*[-|:–—]\s*', '', t)
+    t = re.sub(r'^[A-Z][a-z]+,\s*', '', t) if t.startswith(("Thika,", "Mombasa,", "Nairobi,", "Kisumu,", "Nakuru,", "Eldoret,", "Kakamega,", "Bungoma,", "Kisii,", "Siaya,", "Machakos,")) else t
+    return t.strip()
+
 def clean_title(t):
     t = html.unescape(t or "")
-    return t.rsplit(" - ", 1)[0].strip() if " - " in t else t.strip()
+    t = strip_kna(t)
+    if " - " in t:
+        t = t.rsplit(" - ", 1)[0].strip()
+    # If title still starts with KNA after split, strip again
+    t = strip_kna(t)
+    return t.strip()
+
 def normalize_title(t):
     t = (t or "").lower()
     t = re.sub(r'[^a-z0-9 ]', '', t)
     return re.sub(r'\s+', ' ', t).strip()
+
 def clean_html(s):
     if not s: return ""
     s = re.sub(r'<[^>]+>', ' ', s)
     s = html.unescape(s)
-    return re.sub(r'\s+', ' ', s).strip()
+    s = re.sub(r'\s+', ' ', s).strip()
+    s = strip_kna(s)
+    return s
 
 def fetch_article(link):
     try:
@@ -46,182 +70,116 @@ def fetch_article(link):
         out = []
         for p in paras:
             txt = clean_html(p)
+            # Skip KNA credit lines / bylines inside article
+            if txt.lower().startswith(("kna", "by ", "photo:", "caption:")): continue
             if len(txt) < 60: continue
             if any(x in txt.lower() for x in ["subscribe","newsletter","advertisement","cookie","follow us","read also","copyright","appeared first"]): continue
             if txt in out: continue
             out.append(txt)
-            if len(out) >= 6: break
+            if len(out) >= 5: break
         return out, photo
     except: return [], None
 
+def dedup_sentences(title, paras):
+    title_words = set(normalize_title(title).split())
+    out = []
+    for p in paras:
+        sents = re.split(r'(?<=[.!?])\s+', p)
+        for s in sents:
+            s_clean = strip_kna(s.strip())
+            if len(s_clean) < 40: continue
+            s_words = set(normalize_title(s_clean).split())
+            if s_words and len(s_words & title_words) / max(1, len(s_words)) > 0.6:
+                continue
+            if s_clean not in out:
+                out.append(s_clean)
+            if len(out) >= 2: break
+        if len(out) >= 2: break
+    return out
+
 def extract_figures(text):
-    nums = re.findall(r'(KSh\s?[\d,]+(?:\.\d+)?\s*(?:million|billion)?|[\d,]+\s*(?:votes|%|percent|years|months|days)|20\d\d)', text)
+    nums = re.findall(r'(KSh\s?[\d,]+(?:\.\d+)?\s*(?:million|billion)?|[\d,]+\s*(?:votes|%|percent)|20\d\d)', text)
     out = []
     for n in nums:
         s = n.strip() if isinstance(n, str) else " ".join([x for x in n if x]).strip()
         if s and s not in out: out.append(s)
-    return out[:4]
+    return out[:2]
+
 def extract_quote(paras):
     for p in paras:
-        m = re.search(r'"([^"]{25,220})"', p)
+        m = re.search(r'"([^"]{25,180})"', p)
         if m: return m.group(1)
     return ""
-def extract_names(text):
-    names = re.findall(r'\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b', text)
-    seen = []
-    for n in names:
-        if n.lower() not in ["kenya","nairobi","the star","the standard"] and n not in seen:
-            seen.append(n)
-        if len(seen) >= 3: break
-    return seen
 
 def pick_voice(low):
-    # ONE voice only - no mixing
-    if any(x in low for x in ["killed","dead","dies","accident","died","mourning","buried"]):
-        return "human"
-    if any(x in low for x in ["iebc","election","votes","ballot","fuel","tax","budget","shilling","price","ksh","inflation"]):
-        return "data"
-    if any(x in low for x in ["tender","scandal","embezzle","stolen","corruption","audit","missing millions","contract"]):
-        return "nyakundi"
-    if any(x in low for x in ["court","law","bill","constitution","policy","explained","how does","what is"]):
-        return "pauline"
-    # Default for politics / lies / drama = AOKO
+    if any(x in low for x in ["killed","dead","died","accident"]): return "human"
+    if any(x in low for x in ["iebc","election","votes","fuel","tax","budget","ksh"]): return "data"
+    if any(x in low for x in ["tender","scandal","embezzle","stolen","corruption","audit"]): return "nyakundi"
+    if any(x in low for x in ["court","bill","constitution","policy"]): return "pauline"
     return "aoko"
 
-def build_caption(entry, paras, rss):
+def build_human_post(entry, paras, rss):
     title = clean_title(entry.title)
+    # Final safety: if title still has KNA, kill it
+    if title.upper().startswith("KNA"):
+        title = strip_kna(title)
     full = " ".join(paras) if paras else rss
     low = (title + " " + full).lower()
+    voice = pick_voice(low)
     figures = extract_figures(full)
     quote = extract_quote(paras)
-    names = extract_names(title + " " + full)
-    voice = pick_voice(low)
+    new_sents = dedup_sentences(title, paras)
+    if not new_sents and rss:
+        rss_sents = re.split(r'(?<=[.!?])\s+', rss)
+        for s in rss_sents:
+            s = strip_kna(s.strip())
+            if len(s) > 40 and normalize_title(s)[:40] not in normalize_title(title)[:40]:
+                new_sents.append(s)
+                break
+    if not new_sents:
+        print(f"SKIP - ALL REPETITION: {title}")
+        return None
+    if voice == "data" and len(figures) < 1:
+        print(f"SKIP - DATA needs figure: {title}")
+        return None
+    if voice in ["aoko","nyakundi"] and not quote and not figures and len(new_sents) < 1:
+        print(f"SKIP - NO QUOTE/FIGURE: {title}")
+        return None
 
-    # DATA GATE per voice - no fake filler
-    if voice == "data" and len(figures) < 2:
-        print(f"SKIP - DATA voice needs figures: {title}")
-        return None
-    if voice == "nyakundi" and not names and len(figures) < 1:
-        print(f"SKIP - NYAKUNDI needs names/figures: {title}")
-        return None
-    if voice == "aoko" and not quote and not names:
-        print(f"SKIP - AOKO needs quote or names: {title}")
-        return None
-    if len(paras) < 2 and len(rss) < 250:
-        print(f"SKIP - TOO SHORT: {title}")
-        return None
-
-    body = " ".join(paras[:2]) if paras else rss[:500]
-    region_tag = "#KDaily #KenyaTrending"
-    for region, tag in [("mombasa","#MombasaPolitics"),("bungoma","#BungomaPolitics"),("kisumu","#KisumuPolitics"),("siaya","#SiayaPolitics"),("kakamega","#KakamegaPolitics"),("kisii","#KisiiPolitics"),("nairobi","#NairobiPolitics"),("machakos","#MachakosPolitics"),("nakuru","#NakuruPolitics"),("eldoret","#EldoretPolitics")]:
-        if region in low:
-            region_tag = f"{tag} #KDaily #KenyaTrending"
-            break
-
-    # ===== ONE VOICE ONLY =====
+    detail = strip_kna(new_sents[0])
+    detail2 = strip_kna(new_sents[1]) if len(new_sents) > 1 else ""
 
     if voice == "aoko":
-        # Ruthless, careless, blunt. No teaching. No data breakdown. No explainer.
-        return f"""{title}
-
-{body}
-
-Look, I'm not going to sugarcoat it.
-
-{quote if quote else "He said it himself. It's on record."}
-
-You already know what this means. Don't act surprised.
-
-So - are you going to keep quiet or are you going to talk? YES or NO?
-
-Tag someone who needs to see this. Follow KDaily.
-
-{region_tag}"""
+        openers = [f"{title}\n\n{detail}", f"{title}\n\n{quote}" if quote else f"{title}\n\n{detail}", f"{title}\n\n{detail}"]
+        closers = ["You know what this means. I'm not going to spell it out.", "Don't act surprised. You saw this coming.", "Say what you want, but the record is there."]
+        post = f"{random.choice(openers)}\n\n{random.choice(closers)}"
+        if detail2 and random.random() > 0.5:
+            post = f"{title}\n\n{detail}\n\n{detail2}\n\n{random.choice(closers)}"
+        return post
 
     if voice == "nyakundi":
-        # Investigative only. Names, timeline, follow money. No emotions.
-        fig_line = "\n".join([f"- {f}" for f in figures]) if figures else "- Figures not in report yet."
-        names_line = ", ".join(names) if names else "Names withheld in report."
-        return f"""{title}
-
-{body}
-
-Let's follow this properly.
-
-NAMES: {names_line}
-
-FIGURES:
-{fig_line}
-
-ON RECORD: "{quote}" if quote else "No direct quote in report."
-
-Timeline: 1) It happened. 2) It was reported. 3) Now watch who goes quiet.
-
-Who benefits from this? That's the question.
-
-Follow KDaily. We follow the trail.
-
-{region_tag}"""
+        post = f"{title}\n\n{detail}"
+        if quote:
+            post += f"\n\n\"{quote}\""
+        if detail2:
+            post += f"\n\n{detail2}"
+        post += "\n\nWatch who goes quiet now."
+        return post
 
     if voice == "data":
-        # Data only. Numbers. No insults. No teaching.
-        fig_line = "\n".join([f"- {f}" for f in figures])
-        return f"""{title}
-
-{body}
-
-Numbers:
-
-{fig_line}
-
-That's it. No noise. Compare the numbers yourself.
-
-What do you see in these numbers? Drop your town + what you're paying / seeing.
-
-Follow KDaily.
-
-{region_tag}"""
+        fig = figures[0] if figures else ""
+        post = f"{title}\n\n{detail}\n\nNumber to remember: {fig}"
+        return post
 
     if voice == "pauline":
-        # Teaching only. Step by step. No ruthless.
-        return f"""{title}
-
-Let me explain this simply, so you understand it fully.
-
-{body}
-
-Step 1: What happened?
-{body[:200]}...
-
-Step 2: Why does it matter?
-Because this touches your daily life - your money, your safety, your future.
-
-Step 3: What happens next?
-Watch what they do, not what they say.
-
-Do you understand it now? Ask me one question in the comments and I will explain.
-
-Follow KDaily - we explain, not confuse.
-
-{region_tag}"""
+        post = f"{title}\n\n{detail}\n\nIn simple terms: {detail2 if detail2 else detail[:120]}"
+        return post
 
     if voice == "human":
-        # Human only. No ruthless. No data.
-        return f"""{title}
+        post = f"{title}\n\n{detail}\n\nRest in peace."
+        return post
 
-{body}
-
-This is not politics. This is a family. A mother, a father, a child.
-
-Let's not turn this into jokes or arguments today.
-
-If you have lost someone like this, I am sorry. Truly.
-
-Rest in peace. Share to send condolences.
-
-{region_tag}"""
-
-    return None
+    return f"{title}\n\n{detail}"
 
 def download_photo(url):
     try:
@@ -246,6 +204,7 @@ def post_photo(path, caption):
     print(r.text[:400])
     try: return "id" in r.json()
     except: return False
+
 def post_text(caption):
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed", data={"message":caption,"access_token":FB_TOKEN}, timeout=60)
     print(r.text[:400])
@@ -253,7 +212,7 @@ def post_text(caption):
     except: return False
 
 def main():
-    print("V3.7 ONE VOICE Run")
+    print("V3.9 HUMAN NO KNA NO REPETITION")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -275,8 +234,11 @@ def main():
         if len(title) < 15: continue
         rss = clean_html(e.get("summary","") or e.get("description",""))
         paras, photo_url = fetch_article(e.link)
-        caption = build_caption(e, paras, rss)
+        caption = build_human_post(e, paras, rss)
         if not caption: continue
+        # Final check - if KNA still in caption, strip it
+        if "KNA" in caption:
+            caption = caption.replace("KNA", "").replace("  ", " ")
         ok = False
         if photo_url:
             local = download_photo(photo_url)
@@ -285,9 +247,9 @@ def main():
         if ok:
             history.add(normalize_title(title))
             with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-200:], f, indent=2)
-            print(f"POSTED [{pick_voice((title+' '+' '.join(paras)).lower())}]: {title}")
+            print(f"POSTED: {title}")
             posted = 1
-    if posted == 0: print("NO POST - No story had enough real data for its voice. Better nothing than AI filler.")
+    if posted == 0: print("NO POST - No story passed checks. Better nothing than AI filler.")
     print(f"Done. Posted {posted}")
 
 if __name__ == "__main__":

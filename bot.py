@@ -1,4 +1,4 @@
-# bot.py - Kenya's Daily V3.9 - HUMAN, NO REPETITION, NO TEMPLATE, NO KNA
+# bot.py - Kenya's Daily V4.1 - HUMAN, NO LABELS, NO CATCHPHRASE, NO REPEAT, NO KNA
 import feedparser, json, os, requests, re, html, random
 from datetime import datetime
 from io import BytesIO
@@ -20,18 +20,14 @@ FEEDS = [
 ]
 
 def strip_kna(t):
-    # Remove KNA / agency stamp from start - this is the fix
     if not t: return ""
     t = t.strip()
-    # KNA, KBC, KNA - Thika, KNA: Thika, etc.
     t = re.sub(r'^(KNA|KBC|KTN|NTV|Citizen|The Star|Standard)\s*[-|:–—]\s*', '', t, flags=re.IGNORECASE)
-    # KNA on its own at start
     t = re.sub(r'^KNA\s+', '', t, flags=re.IGNORECASE)
-    # "By John Kamau -" byline at start
     t = re.sub(r'^By\s+[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}\s*[-|:–—]\s*', '', t)
-    # "Thika, Dec 15 -" dateline at start
     t = re.sub(r'^[A-Z][a-z]+,\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\s*[-|:–—]\s*', '', t)
-    t = re.sub(r'^[A-Z][a-z]+,\s*', '', t) if t.startswith(("Thika,", "Mombasa,", "Nairobi,", "Kisumu,", "Nakuru,", "Eldoret,", "Kakamega,", "Bungoma,", "Kisii,", "Siaya,", "Machakos,")) else t
+    if t.startswith(("Thika,", "Mombasa,", "Nairobi,", "Kisumu,", "Nakuru,", "Eldoret,", "Kakamega,", "Bungoma,", "Kisii,", "Siaya,", "Machakos,")):
+        t = re.sub(r'^[A-Z][a-z]+,\s*', '', t)
     return t.strip()
 
 def clean_title(t):
@@ -39,7 +35,6 @@ def clean_title(t):
     t = strip_kna(t)
     if " - " in t:
         t = t.rsplit(" - ", 1)[0].strip()
-    # If title still starts with KNA after split, strip again
     t = strip_kna(t)
     return t.strip()
 
@@ -70,7 +65,6 @@ def fetch_article(link):
         out = []
         for p in paras:
             txt = clean_html(p)
-            # Skip KNA credit lines / bylines inside article
             if txt.lower().startswith(("kna", "by ", "photo:", "caption:")): continue
             if len(txt) < 60: continue
             if any(x in txt.lower() for x in ["subscribe","newsletter","advertisement","cookie","follow us","read also","copyright","appeared first"]): continue
@@ -81,7 +75,8 @@ def fetch_article(link):
     except: return [], None
 
 def dedup_sentences(title, paras):
-    title_words = set(normalize_title(title).split())
+    # STRONG dedup - 30% overlap = repetition, skip it
+    used_words = set(normalize_title(title).split())
     out = []
     for p in paras:
         sents = re.split(r'(?<=[.!?])\s+', p)
@@ -89,12 +84,12 @@ def dedup_sentences(title, paras):
             s_clean = strip_kna(s.strip())
             if len(s_clean) < 40: continue
             s_words = set(normalize_title(s_clean).split())
-            if s_words and len(s_words & title_words) / max(1, len(s_words)) > 0.6:
+            if s_words and len(s_words & used_words) / max(1, len(s_words)) > 0.3:
                 continue
-            if s_clean not in out:
-                out.append(s_clean)
-            if len(out) >= 2: break
-        if len(out) >= 2: break
+            out.append(s_clean)
+            used_words.update(s_words)
+            if len(out) >= 3: break
+        if len(out) >= 3: break
     return out
 
 def extract_figures(text):
@@ -120,7 +115,6 @@ def pick_voice(low):
 
 def build_human_post(entry, paras, rss):
     title = clean_title(entry.title)
-    # Final safety: if title still has KNA, kill it
     if title.upper().startswith("KNA"):
         title = strip_kna(title)
     full = " ".join(paras) if paras else rss
@@ -128,55 +122,69 @@ def build_human_post(entry, paras, rss):
     voice = pick_voice(low)
     figures = extract_figures(full)
     quote = extract_quote(paras)
+
     new_sents = dedup_sentences(title, paras)
-    if not new_sents and rss:
+    if len(new_sents) < 2 and rss:
         rss_sents = re.split(r'(?<=[.!?])\s+', rss)
         for s in rss_sents:
             s = strip_kna(s.strip())
-            if len(s) > 40 and normalize_title(s)[:40] not in normalize_title(title)[:40]:
-                new_sents.append(s)
-                break
+            if len(s) > 40 and s not in new_sents:
+                if normalize_title(s)[:30] not in normalize_title(title)[:30]:
+                    new_sents.append(s)
+            if len(new_sents) >= 3: break
     if not new_sents:
         print(f"SKIP - ALL REPETITION: {title}")
-        return None
-    if voice == "data" and len(figures) < 1:
-        print(f"SKIP - DATA needs figure: {title}")
-        return None
-    if voice in ["aoko","nyakundi"] and not quote and not figures and len(new_sents) < 1:
-        print(f"SKIP - NO QUOTE/FIGURE: {title}")
         return None
 
     detail = strip_kna(new_sents[0])
     detail2 = strip_kna(new_sents[1]) if len(new_sents) > 1 else ""
+    detail3 = strip_kna(new_sents[2]) if len(new_sents) > 2 else ""
 
+    # Get recovered / quote WITHOUT labels - just the info itself
+    recovered = ""
+    m = re.search(r'(recovered|seized|found with|confiscated)[^.]{10,150}', full, re.IGNORECASE)
+    if m:
+        rec = strip_kna(m.group(0).strip())
+        # Only add if not already in detail
+        already = (detail + " " + detail2).lower()
+        if rec.lower()[:30] not in already:
+            recovered = rec
+
+    # Build - NO labels, NO catchphrase
     if voice == "aoko":
-        openers = [f"{title}\n\n{detail}", f"{title}\n\n{quote}" if quote else f"{title}\n\n{detail}", f"{title}\n\n{detail}"]
-        closers = ["You know what this means. I'm not going to spell it out.", "Don't act surprised. You saw this coming.", "Say what you want, but the record is there."]
-        post = f"{random.choice(openers)}\n\n{random.choice(closers)}"
-        if detail2 and random.random() > 0.5:
-            post = f"{title}\n\n{detail}\n\n{detail2}\n\n{random.choice(closers)}"
+        post = f"{title}\n\n{detail}"
+        if detail2: post += f"\n\n{detail2}"
+        if quote: post += f"\n\n\"{quote}\""
+        if recovered: post += f"\n\n{recovered}."
         return post
 
     if voice == "nyakundi":
         post = f"{title}\n\n{detail}"
-        if quote:
-            post += f"\n\n\"{quote}\""
-        if detail2:
-            post += f"\n\n{detail2}"
-        post += "\n\nWatch who goes quiet now."
+        if detail2: post += f"\n\n{detail2}"
+        if detail3: post += f"\n\n{detail3}"
+        if recovered: post += f"\n\n{recovered}."
+        if figures:
+            post += f"\n\n{', '.join(figures)}."
+        if quote: post += f"\n\n\"{quote}\""
         return post
 
     if voice == "data":
-        fig = figures[0] if figures else ""
-        post = f"{title}\n\n{detail}\n\nNumber to remember: {fig}"
+        post = f"{title}\n\n{detail}"
+        if detail2: post += f"\n\n{detail2}"
+        if figures:
+            post += f"\n\n{', '.join(figures)}."
         return post
 
     if voice == "pauline":
-        post = f"{title}\n\n{detail}\n\nIn simple terms: {detail2 if detail2 else detail[:120]}"
+        post = f"{title}\n\n{detail}"
+        if detail2: post += f"\n\nIn simple terms, {detail2[0].lower() + detail2[1:] if detail2 else ''}"
+        if recovered: post += f"\n\n{recovered}."
         return post
 
     if voice == "human":
-        post = f"{title}\n\n{detail}\n\nRest in peace."
+        post = f"{title}\n\n{detail}"
+        if detail2: post += f"\n\n{detail2}"
+        post += "\n\nRest in peace."
         return post
 
     return f"{title}\n\n{detail}"
@@ -212,7 +220,7 @@ def post_text(caption):
     except: return False
 
 def main():
-    print("V3.9 HUMAN NO KNA NO REPETITION")
+    print("V4.1 HUMAN NO LABELS NO CATCHPHRASE")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -236,9 +244,10 @@ def main():
         paras, photo_url = fetch_article(e.link)
         caption = build_human_post(e, paras, rss)
         if not caption: continue
-        # Final check - if KNA still in caption, strip it
-        if "KNA" in caption:
-            caption = caption.replace("KNA", "").replace("  ", " ")
+        # Final safety - if banned phrases still slip through, strip them
+        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "KNA"]:
+            caption = caption.replace(bad, "").strip()
+        caption = re.sub(r'\n{3,}', '\n\n', caption)
         ok = False
         if photo_url:
             local = download_photo(photo_url)

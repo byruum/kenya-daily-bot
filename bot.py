@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily V4.2 - HUMAN FORMAT + BLOCKED PAGE FIX
-import feedparser, json, os, requests, re, html, random
+# bot.py - Kenya's Daily V4.3 - NO KNA, NO REPEAT, NO DUPLICATE VIDEO/POST
+import feedparser, json, os, requests, re, html
 from datetime import datetime
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
@@ -26,18 +26,21 @@ BLOCKED_PHRASES = [
     "enable cookies", "but your computer", "your computer or network",
     "sending automated", "we can't process"
 ]
-
 def is_blocked_text(s):
     return any(p in (s or "").lower() for p in BLOCKED_PHRASES)
 
 def strip_kna(t):
     if not t: return ""
     t = t.strip()
-    t = re.sub(r'^(KNA|KBC|KTN|NTV|Citizen|The Star|Standard)\s*[-|:–—]\s*', '', t, flags=re.IGNORECASE)
-    t = re.sub(r'^KNA\s+', '', t, flags=re.IGNORECASE)
+    # FIX: Kenya News Agency in ALL forms - this was missing in V4.1
+    t = re.sub(r'^(Kenya News Agency|KNA|KBC|KTN|NTV|Citizen|The Star|Standard)\s*[-|:–—\.]*\s*', '', t, flags=re.IGNORECASE)
+    t = re.sub(r'^Kenya News Agency\s*-\s*\.\.\s*', '', t, flags=re.IGNORECASE)
+    t = re.sub(r'^Kenya News Agency\s*-\s*', '', t, flags=re.IGNORECASE)
+    t = re.sub(r'^\.\.\s*', '', t)
+    t = re.sub(r'^(KNA|KBC)\s+', '', t, flags=re.IGNORECASE)
     t = re.sub(r'^By\s+[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}\s*[-|:–—]\s*', '', t)
     t = re.sub(r'^[A-Z][a-z]+,\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\s*[-|:–—]\s*', '', t)
-    if t.startswith(("Thika,", "Mombasa,", "Nairobi,", "Kisumu,", "Nakuru,", "Eldoret,", "Kakamega,", "Bungoma,", "Kisii,", "Siaya,", "Machakos,")):
+    if t.startswith(("Thika,", "Mombasa,", "Nairobi,", "Kisumu,", "Nakuru,", "Eldoret,")):
         t = re.sub(r'^[A-Z][a-z]+,\s*', '', t)
     return t.strip()
 
@@ -45,14 +48,23 @@ def clean_title(t):
     t = html.unescape(t or "")
     t = strip_kna(t)
     if " - " in t:
-        t = t.rsplit(" - ", 1)[0].strip()
+        # Only split if left side looks like source, not part of title
+        left, right = t.rsplit(" - ", 1)
+        if len(left) < 40 and any(x in left.lower() for x in ["kenya news", "kna", "citizen", "nation", "star", "standard"]):
+            t = right
+        elif " - " in t and len(t) > 80:
+            t = t.rsplit(" - ", 1)[0].strip()
     t = strip_kna(t)
     return t.strip()
 
 def normalize_title(t):
-    t = (t or "").lower()
+    # HISTORY KEY - must be same even if KNA changes
+    t = strip_kna(t or "")
+    t = t.lower()
     t = re.sub(r'[^a-z0-9 ]', '', t)
-    return re.sub(r'\s+', ' ', t).strip()
+    t = re.sub(r'\s+', ' ', t).strip()
+    # Use first 8 words only - so "10 suspects arrested over armed robberies in thika" == same story
+    return " ".join(t.split()[:8])
 
 def clean_html(s):
     if not s: return ""
@@ -67,8 +79,7 @@ def fix_sentence(s):
     if not s: return ""
     s = re.sub(r'^(but|and|so|because)\s+', '', s, flags=re.IGNORECASE)
     s = s[0].upper() + s[1:] if len(s) > 1 else s.upper()
-    if not s.endswith(('.', '!', '?')):
-        s += '.'
+    if not s.endswith(('.', '!', '?')): s += '.'
     s = re.sub(r'Ksh\.?\s*', 'KSh ', s, flags=re.IGNORECASE)
     return s
 
@@ -90,7 +101,7 @@ def fetch_article(link):
         for p in paras:
             txt = clean_html(p)
             if is_blocked_text(txt): continue
-            if txt.lower().startswith(("kna", "by ", "photo:", "caption:")): continue
+            if txt.lower().startswith(("kna", "kenya news agency", "by ", "photo:", "caption:")): continue
             if len(txt) < 60: continue
             if any(x in txt.lower() for x in ["subscribe","newsletter","advertisement","cookie","follow us","read also","copyright","appeared first"]): continue
             if txt in out: continue
@@ -98,6 +109,12 @@ def fetch_article(link):
             if len(out) >= 5: break
         return out, photo
     except: return [], None
+
+def overlap(a, b):
+    wa = set(normalize_title(a).split())
+    wb = set(normalize_title(b).split())
+    if not wa or not wb: return 0
+    return len(wa & wb) / max(1, min(len(wa), len(wb)))
 
 def dedup_sentences(title, paras):
     used_words = set(normalize_title(title).split())
@@ -109,11 +126,12 @@ def dedup_sentences(title, paras):
             s_clean = fix_sentence(s)
             if len(s_clean) < 60: continue
             if is_blocked_text(s_clean): continue
-            s_words = set(normalize_title(s_clean).split())
-            if s_words and len(s_words & used_words) / max(1, len(s_words)) > 0.45:
-                continue
+            # Skip if repeats title
+            if overlap(s_clean, title) > 0.45: continue
+            # Skip if repeats already picked sentence
+            if any(overlap(s_clean, x) > 0.5 for x in out): continue
             out.append(s_clean)
-            used_words.update(s_words)
+            used_words.update(set(normalize_title(s_clean).split()))
             if len(out) >= 3: break
         if len(out) >= 3: break
     return out
@@ -143,7 +161,7 @@ def build_human_post(entry, paras, rss):
     title = fix_sentence(clean_title(entry.title))
     full = " ".join(paras) if paras else rss
     if is_blocked_text(full):
-        print(f"SKIP - BLOCKED PAGE: {title}")
+        print(f"SKIP - BLOCKED: {title}")
         return None
     low = (title + " " + full).lower()
     voice = pick_voice(low)
@@ -151,28 +169,19 @@ def build_human_post(entry, paras, rss):
     quote = extract_quote(paras)
     new_sents = dedup_sentences(title, paras)
     new_sents = [s for s in new_sents if not is_blocked_text(s)]
-    if len(new_sents) < 2 and rss and not is_blocked_text(rss):
-        rss_sents = re.split(r'(?<=[.!?])\s+', rss)
-        for s in rss_sents:
-            s2 = fix_sentence(s)
-            if len(s2) > 60 and s2 not in new_sents and not is_blocked_text(s2):
-                if normalize_title(s2)[:30] not in normalize_title(title)[:30]:
-                    new_sents.append(s2)
-            if len(new_sents) >= 3: break
     if len(new_sents) < 2:
         print(f"SKIP - NO GOOD DETAIL: {title}")
         return None
     detail = new_sents[0]
     detail2 = new_sents[1] if len(new_sents) > 1 else ""
     detail3 = new_sents[2] if len(new_sents) > 2 else ""
+    # Recovered - ONLY if NOT already said - 50% overlap = skip
     recovered = ""
     m = re.search(r'(recovered|seized|found with|confiscated)[^.]{10,150}', full, re.IGNORECASE)
     if m:
         rec = fix_sentence(m.group(0).strip())
-        already = (detail + " " + detail2).lower()
-        if rec.lower()[:30] not in already and not is_blocked_text(rec):
+        if not is_blocked_text(rec) and overlap(rec, detail) < 0.5 and overlap(rec, detail2) < 0.5 and overlap(rec, title) < 0.5:
             recovered = rec
-    # Build - NO labels, NO catchphrase, CLEAN FORMAT
     if voice == "aoko":
         post = f"{title}\n\n{detail}"
         if detail2: post += f"\n\n{detail2}"
@@ -235,7 +244,7 @@ def post_text(caption):
     except: return False
 
 def main():
-    print("V4.2 HUMAN FORMAT + BLOCKED FIX")
+    print("V4.3 NO KNA NO REPEAT NO DUPLICATE")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -253,13 +262,16 @@ def main():
     for e in all_items:
         if posted >= 1: break
         title = clean_title(e.title)
-        if normalize_title(title) in history: continue
+        # HISTORY CHECK - uses clean 8-word key, so KNA version = same story
+        if normalize_title(title) in history:
+            print(f"SKIP - ALREADY POSTED: {title}")
+            continue
         if len(title) < 15: continue
         rss = clean_html(e.get("summary","") or e.get("description",""))
         paras, photo_url = fetch_article(e.link)
         caption = build_human_post(e, paras, rss)
         if not caption: continue
-        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "KNA", "automated queries", "to protect our users", "can't process your request", "but your computer"]:
+        for bad in ["Watch who goes quiet now", "On record:", "Figures:", "Numbers:", "Number to remember:", "Kenya News Agency", "KNA", "automated queries", "to protect our users", "can't process your request", "but your computer"]:
             caption = caption.replace(bad, "").strip()
         caption = re.sub(r'\n{3,}', '\n\n', caption)
         if is_blocked_text(caption):
@@ -272,10 +284,10 @@ def main():
         if not ok: ok = post_text(caption)
         if ok:
             history.add(normalize_title(title))
-            with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-200:], f, indent=2)
+            with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-300:], f, indent=2)
             print(f"POSTED: {title}")
             posted = 1
-    if posted == 0: print("NO POST - No story passed checks. Better nothing than blocked page.")
+    if posted == 0: print("NO POST - No story passed checks.")
     print(f"Done. Posted {posted}")
 
 if __name__ == "__main__":

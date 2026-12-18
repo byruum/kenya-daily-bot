@@ -1,4 +1,4 @@
-# bot.py - Kenya's Daily V4.6 - LATEST ONLY, NO FACEBOOK JUNK, NO REPEAT
+# bot.py - Kenya's Daily V4.7 - POSTS AGAIN, LATEST FIRST, NO REPEAT
 import feedparser, json, os, requests, re, html, time
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -58,7 +58,6 @@ def clean_html(s):
     s = html.unescape(s)
     s = re.sub(r'\s+', ' ', s).strip()
     s = strip_kna(s)
-    # V4.6 FIX 1: Strip Facebook junk from ANYWHERE in text, not just short paras
     s = re.sub(r'\s*-\s*Facebook\.?\s*$', '', s, flags=re.IGNORECASE)
     s = re.sub(r'\s*Photo by [^.]*\.\s*', ' ', s, flags=re.IGNORECASE)
     s = re.sub(r'\s+', ' ', s).strip()
@@ -67,7 +66,6 @@ def clean_html(s):
 def fix_sentence(s):
     s = strip_kna((s or "").strip())
     if not s: return ""
-    # V4.6 FIX 1b: Strip Facebook tail from sentence
     s = re.sub(r'\s*-\s*Facebook\.?\s*$', '', s, flags=re.IGNORECASE)
     s = re.sub(r'\s*Photo by [^.]*\.?', '', s, flags=re.IGNORECASE)
     s = re.sub(r'^(but|and|so|because)\s+', '', s, flags=re.IGNORECASE)
@@ -79,7 +77,7 @@ def fix_sentence(s):
 def is_junk_para(txt):
     low = txt.lower().strip()
     if low.startswith(("photo by", "photo:", "image by", "caption:", "credit:", "courtesy")): return True
-    if low in ["2026.", "2025.", "2026", "facebook.", "- facebook.", "photo by wasidia freshwin. - facebook."]: return True
+    if low in ["2026.", "2025.", "2026", "facebook.", "- facebook."]: return True
     if re.match(r'^\d{4}\.?$', low): return True
     if len(txt) < 40: return True
     if "facebook." in low and len(txt) < 60: return True
@@ -113,7 +111,6 @@ def fetch_article(link):
     except: return [], None
 
 def overlap(a, b):
-    # V4.6 FIX 2: Use FULL sentence words, not just first 8 - old one missed repeats
     def words(s):
         s = (s or "").lower()
         s = re.sub(r'[^a-z0-9 ]', '', s)
@@ -127,7 +124,8 @@ def get_sentences(title, paras, rss):
     for p in paras:
         if is_blocked_text(p) or is_junk_para(p): continue
         candidates.extend(re.split(r'(?<=[.!?])\s+', p))
-    if not candidates and rss and not is_blocked_text(rss):
+    # V4.7 FIX: ALWAYS add RSS as backup, not only if paras empty
+    if rss and not is_blocked_text(rss):
         rss_clean = clean_html(rss)
         candidates.extend(re.split(r'(?<=[.!?])\s+', rss_clean))
     out = []
@@ -136,12 +134,11 @@ def get_sentences(title, paras, rss):
         s_clean = fix_sentence(s)
         if len(s_clean) < 40: continue
         if is_blocked_text(s_clean) or is_junk_para(s_clean): continue
-        # V4.6 FIX 3: Exact dedup - if same sentence already picked, skip
         key = re.sub(r'[^a-z0-9]', '', s_clean.lower())
         if key in seen: continue
         seen.add(key)
-        if overlap(s_clean, title) > 0.65: continue
-        if any(overlap(s_clean, x) > 0.6 for x in out): continue
+        if overlap(s_clean, title) > 0.70: continue
+        if any(overlap(s_clean, x) > 0.65 for x in out): continue
         out.append(s_clean)
         if len(out) >= 3: break
     return out
@@ -186,7 +183,7 @@ def build_human_post(entry, paras, rss):
     m = re.search(r'(recovered|seized|found with|confiscated)[^.]{10,150}', full, re.IGNORECASE)
     if m:
         rec = fix_sentence(m.group(0).strip())
-        if not is_blocked_text(rec) and overlap(rec, detail) < 0.6 and overlap(rec, detail2) < 0.6:
+        if not is_blocked_text(rec) and overlap(rec, detail) < 0.65 and overlap(rec, detail2) < 0.65:
             recovered = rec
     if voice == "aoko":
         post = f"{title}\n\n{detail}"
@@ -259,7 +256,7 @@ def get_pub_time(entry):
     return None
 
 def main():
-    print("V4.6 LATEST ONLY - NO FACEBOOK JUNK, NO REPEAT")
+    print("V4.7 POSTS AGAIN - 72H WINDOW, RSS ALWAYS")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -268,13 +265,16 @@ def main():
         except: pass
     all_items = []
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=24)
+    # V4.7 FIX: 24h -> 72h. If no fresh in 24h, old code posted NOTHING for days.
+    # 72h still blocks Oct 19 (58 days old) but allows yesterday/today.
+    cutoff = now - timedelta(hours=72)
     for url in FEEDS:
         try:
             feed = feedparser.parse(url)
             for e in feed.entries[:15]:
                 if e.get("title") and e.get("link"):
                     pub = get_pub_time(e)
+                    # V4.7 FIX: If no date, DON'T skip - keep it, sort it last
                     if pub and pub < cutoff:
                         print(f"SKIP - OLD ({pub.date()}): {clean_title(e.title)[:60]}")
                         continue
@@ -282,7 +282,7 @@ def main():
                     all_items.append(e)
         except: pass
     all_items.sort(key=lambda x: x.get("_pub", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
-    print(f"Found {len(all_items)} fresh items (last 24h)")
+    print(f"Found {len(all_items)} items in last 72h")
     posted = 0
     for e in all_items:
         if posted >= 1: break
@@ -309,7 +309,7 @@ def main():
             with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-300:], f, indent=2)
             print(f"POSTED: {title} - Published: {e.get('_pub')}")
             posted = 1
-    if posted == 0: print("NO POST - No fresh story in last 24h passed checks.")
+    if posted == 0: print("NO POST - All fresh stories already posted or no detail. Send me this log.")
     print(f"Done. Posted {posted}")
 
 if __name__ == "__main__":

@@ -1,15 +1,15 @@
-# KDaily V4.1 - 8x a day EAT
+# KDaily V4.8 - 8x a day EAT, pull BEFORE run
 name: Kenya Daily Bot
 on:
   schedule:
-    - cron: '0 3 * * *'
-    - cron: '0 5 * * *'
-    - cron: '0 7 * * *'
-    - cron: '0 9 * * *'
-    - cron: '0 11 * * *'
-    - cron: '0 13 * * *'
-    - cron: '0 15 * * *'
-    - cron: '0 17 * * *'
+        - cron: '0 3 * * *'
+        - cron: '0 5 * * *'
+        - cron: '0 7 * * *'
+        - cron: '0 9 * * *'
+        - cron: '0 11 * * *'
+        - cron: '0 13 * * *'
+        - cron: '0 15 * * *'
+        - cron: '0 17 * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,24 +17,28 @@ jobs:
   run-bot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+            - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+            - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install Python deps
+            - name: Install Python deps
         run: pip install feedparser requests Pillow
-      - name: Run KDaily Bot V4.1
-        run: python bot.py
-        env:
-          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
-          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-      - name: Save history
+            - name: Sync history BEFORE run
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
           git pull --rebase origin main || true
+            - name: Run KDaily Bot V4.8
+        run: python bot.py
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+            - name: Save history
+        run: |
+          git config user.name "kenya-daily-bot"
+          git config user.email "bot@kenya.daily"
           git add posted_history.json || true
           git commit -m "Update history" || echo "Nothing to commit"
           git push origin main || true

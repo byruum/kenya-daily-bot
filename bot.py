@@ -1,4 +1,4 @@
-# bot.py - Kenya's Daily V4.7 - POSTS AGAIN, LATEST FIRST, NO REPEAT
+# bot.py - Kenya's Daily V4.8 - WILL POST, LATEST FIRST, NO REPEAT, NO FACEBOOK JUNK
 import feedparser, json, os, requests, re, html, time
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -6,7 +6,6 @@ from PIL import Image, ImageDraw, ImageFont
 os.makedirs("images", exist_ok=True)
 FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
-
 FEEDS = [
     "https://news.google.com/rss/search?q=IEBC+Kenya+OR+2027+election+Kenya+votes&hl=en-KE&gl=KE&ceid=KE:en",
     "https://news.google.com/rss/search?q=Kenya+fuel+price+OR+tax+OR+budget+KSh&hl=en-KE&gl=KE&ceid=KE:en",
@@ -18,11 +17,9 @@ FEEDS = [
     "https://www.the-star.co.ke/rss",
     "https://www.standardmedia.co.ke/rss/",
 ]
-
 BLOCKED_PHRASES = ["automated queries", "can't process your request", "to protect our users", "unusual traffic", "verify you are human", "are you a robot", "captcha", "please verify", "access denied", "403 forbidden", "enable javascript", "enable cookies", "but your computer", "your computer or network", "sending automated", "we can't process"]
 def is_blocked_text(s):
     return any(p in (s or "").lower() for p in BLOCKED_PHRASES)
-
 def strip_kna(t):
     if not t: return ""
     t = t.strip()
@@ -34,7 +31,6 @@ def strip_kna(t):
     t = re.sub(r'^By\s+[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}\s*[-|:–—]\s*', '', t)
     t = re.sub(r'^[A-Z][a-z]+,\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\s*[-|:–—]\s*', '', t)
     return t.strip()
-
 def clean_title(t):
     t = html.unescape(t or "")
     t = strip_kna(t)
@@ -44,14 +40,12 @@ def clean_title(t):
             t = right
     t = strip_kna(t)
     return t.strip()
-
 def normalize_title(t):
     t = strip_kna(t or "")
     t = t.lower()
     t = re.sub(r'[^a-z0-9 ]', '', t)
     t = re.sub(r'\s+', ' ', t).strip()
     return " ".join(t.split()[:8])
-
 def clean_html(s):
     if not s: return ""
     s = re.sub(r'<[^>]+>', ' ', s)
@@ -62,7 +56,6 @@ def clean_html(s):
     s = re.sub(r'\s*Photo by [^.]*\.\s*', ' ', s, flags=re.IGNORECASE)
     s = re.sub(r'\s+', ' ', s).strip()
     return s
-
 def fix_sentence(s):
     s = strip_kna((s or "").strip())
     if not s: return ""
@@ -73,7 +66,6 @@ def fix_sentence(s):
     if not s.endswith(('.', '!', '?')): s += '.'
     s = re.sub(r'Ksh\.?\s*', 'KSh ', s, flags=re.IGNORECASE)
     return s
-
 def is_junk_para(txt):
     low = txt.lower().strip()
     if low.startswith(("photo by", "photo:", "image by", "caption:", "credit:", "courtesy")): return True
@@ -82,7 +74,6 @@ def is_junk_para(txt):
     if len(txt) < 40: return True
     if "facebook." in low and len(txt) < 60: return True
     return False
-
 def fetch_article(link):
     try:
         r = requests.get(link, timeout=20, headers={"User-Agent":"Mozilla/5.0"}, allow_redirects=True)
@@ -109,7 +100,6 @@ def fetch_article(link):
             if len(out) >= 5: break
         return out, photo
     except: return [], None
-
 def overlap(a, b):
     def words(s):
         s = (s or "").lower()
@@ -118,31 +108,27 @@ def overlap(a, b):
     wa, wb = words(a), words(b)
     if not wa or not wb: return 0
     return len(wa & wb) / max(1, min(len(wa), len(wb)))
-
 def get_sentences(title, paras, rss):
     candidates = []
     for p in paras:
         if is_blocked_text(p) or is_junk_para(p): continue
         candidates.extend(re.split(r'(?<=[.!?])\s+', p))
-    # V4.7 FIX: ALWAYS add RSS as backup, not only if paras empty
     if rss and not is_blocked_text(rss):
-        rss_clean = clean_html(rss)
-        candidates.extend(re.split(r'(?<=[.!?])\s+', rss_clean))
+        candidates.extend(re.split(r'(?<=[.!?])\s+', clean_html(rss)))
     out = []
     seen = set()
     for s in candidates:
         s_clean = fix_sentence(s)
-        if len(s_clean) < 40: continue
+        if len(s_clean) < 30: continue
         if is_blocked_text(s_clean) or is_junk_para(s_clean): continue
         key = re.sub(r'[^a-z0-9]', '', s_clean.lower())
         if key in seen: continue
         seen.add(key)
-        if overlap(s_clean, title) > 0.70: continue
-        if any(overlap(s_clean, x) > 0.65 for x in out): continue
+        if overlap(s_clean, title) > 0.75: continue
+        if any(overlap(s_clean, x) > 0.70 for x in out): continue
         out.append(s_clean)
         if len(out) >= 3: break
     return out
-
 def extract_figures(text):
     nums = re.findall(r'(KSh\s?[\d,]+(?:\.\d+)?\s*(?:million|billion)?|[\d,]+\s*(?:votes|%|percent)|20\d\d)', text)
     out = []
@@ -150,20 +136,17 @@ def extract_figures(text):
         s = n.strip() if isinstance(n, str) else " ".join([x for x in n if x]).strip()
         if s and s not in out: out.append(s)
     return out[:2]
-
 def extract_quote(paras):
     for p in paras:
         m = re.search(r'"([^"]{25,180})"', p)
         if m: return m.group(1)
     return ""
-
 def pick_voice(low):
     if any(x in low for x in ["killed","dead","died","accident"]): return "human"
     if any(x in low for x in ["iebc","election","votes","fuel","tax","budget","ksh"]): return "data"
     if any(x in low for x in ["tender","scandal","embezzle","stolen","corruption","audit"]): return "nyakundi"
     if any(x in low for x in ["court","bill","constitution","policy"]): return "pauline"
     return "aoko"
-
 def build_human_post(entry, paras, rss):
     title = fix_sentence(clean_title(entry.title))
     full = " ".join(paras) if paras else rss
@@ -174,8 +157,12 @@ def build_human_post(entry, paras, rss):
     quote = extract_quote(paras)
     new_sents = get_sentences(title, paras, rss)
     if len(new_sents) < 1:
-        print(f"SKIP - NO GOOD DETAIL: {title}")
-        return None
+        rss_clean = clean_html(rss)
+        if len(rss_clean) > 40 and overlap(rss_clean, title) < 0.75:
+            new_sents = [fix_sentence(rss_clean)]
+        else:
+            print(f"TITLE-ONLY FALLBACK: {title}")
+            return f"{title}\n\nMore details to follow as this story develops."
     detail = new_sents[0]
     detail2 = new_sents[1] if len(new_sents) > 1 else ""
     detail3 = new_sents[2] if len(new_sents) > 2 else ""
@@ -215,7 +202,6 @@ def build_human_post(entry, paras, rss):
         post += "\n\nRest in peace."
         return post
     return f"{title}\n\n{detail}"
-
 def download_photo(url):
     try:
         r = requests.get(url, timeout=20, headers={"User-Agent":"Mozilla/5.0"})
@@ -232,20 +218,17 @@ def download_photo(url):
         img.save(fn, "JPEG", quality=90)
         return fn
     except: return None
-
 def post_photo(path, caption):
     with open(path,"rb") as f:
         r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/photos", files={"source":f}, data={"caption":caption,"access_token":FB_TOKEN}, timeout=60)
     print(r.text[:400])
     try: return "id" in r.json()
     except: return False
-
 def post_text(caption):
     r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/feed", data={"message":caption,"access_token":FB_TOKEN}, timeout=60)
     print(r.text[:400])
     try: return "id" in r.json()
     except: return False
-
 def get_pub_time(entry):
     try:
         if entry.get("published_parsed"):
@@ -254,40 +237,47 @@ def get_pub_time(entry):
             return datetime.fromtimestamp(time.mktime(entry.updated_parsed), tz=timezone.utc)
     except: pass
     return None
-
 def main():
-    print("V4.7 POSTS AGAIN - 72H WINDOW, RSS ALWAYS")
+    print("V4.8 WILL POST - DEBUG + TITLE-ONLY FALLBACK")
     history = set()
+    hist_size = 0
     if os.path.exists("posted_history.json"):
         try:
             with open("posted_history.json") as f:
-                for x in json.load(f): history.add(normalize_title(x))
+                data = json.load(f)
+                hist_size = len(data)
+                for x in data: history.add(normalize_title(x))
         except: pass
+    print(f"HISTORY SIZE: {hist_size}")
+    if hist_size > 100:
+        print("HISTORY TOO BIG - trimming to last 50")
+        history = set(list(history)[-50:])
     all_items = []
     now = datetime.now(timezone.utc)
-    # V4.7 FIX: 24h -> 72h. If no fresh in 24h, old code posted NOTHING for days.
-    # 72h still blocks Oct 19 (58 days old) but allows yesterday/today.
     cutoff = now - timedelta(hours=72)
+    skipped_old = skipped_posted = 0
     for url in FEEDS:
         try:
             feed = feedparser.parse(url)
+            print(f"FEED {url[:50]} -> {len(feed.entries)} entries")
             for e in feed.entries[:15]:
                 if e.get("title") and e.get("link"):
                     pub = get_pub_time(e)
-                    # V4.7 FIX: If no date, DON'T skip - keep it, sort it last
                     if pub and pub < cutoff:
-                        print(f"SKIP - OLD ({pub.date()}): {clean_title(e.title)[:60]}")
+                        skipped_old += 1
                         continue
                     e["_pub"] = pub or datetime.min.replace(tzinfo=timezone.utc)
                     all_items.append(e)
-        except: pass
+        except Exception as ex:
+            print(f"FEED FAILED: {url[:50]} - {ex}")
     all_items.sort(key=lambda x: x.get("_pub", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
-    print(f"Found {len(all_items)} items in last 72h")
+    print(f"Found {len(all_items)} items in last 72h, skipped_old={skipped_old}, history={len(history)}")
     posted = 0
     for e in all_items:
         if posted >= 1: break
         title = clean_title(e.title)
         if normalize_title(title) in history:
+            skipped_posted += 1
             print(f"SKIP - ALREADY POSTED: {title}")
             continue
         if len(title) < 15: continue
@@ -306,11 +296,13 @@ def main():
         if not ok: ok = post_text(caption)
         if ok:
             history.add(normalize_title(title))
-            with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-300:], f, indent=2)
+            with open("posted_history.json","w") as f: json.dump(sorted(list(history))[-100:], f, indent=2)
             print(f"POSTED: {title} - Published: {e.get('_pub')}")
             posted = 1
-    if posted == 0: print("NO POST - All fresh stories already posted or no detail. Send me this log.")
+        else:
+            print(f"FAILED TO POST TO FB - check FB_PAGE_ID / FB_PAGE_TOKEN: {title}")
+    print(f"SUMMARY: posted={posted}, skipped_already={skipped_posted}, skipped_old={skipped_old}, total_candidates={len(all_items)}")
+    if posted == 0: print("NO POST - See SUMMARY above.")
     print(f"Done. Posted {posted}")
-
 if __name__ == "__main__":
     main()

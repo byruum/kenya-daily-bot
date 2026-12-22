@@ -25,7 +25,10 @@ jobs:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install feedparser requests Pillow gdown
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install feedparser requests Pillow gdown
 
       - name: Sync history BEFORE
         run: |

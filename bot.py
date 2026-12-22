@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily V4.8 - WILL POST, LATEST FIRST, NO REPEAT, NO FACEBOOK JUNK
-import feedparser, json, os, requests, re, html, time
+# bot.py - Kenya's Daily V5.0 - NEWS + VIDEO AUTOPOST, ONE FILE
+import feedparser, json, os, requests, re, html, time, subprocess
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
@@ -237,8 +237,59 @@ def get_pub_time(entry):
             return datetime.fromtimestamp(time.mktime(entry.updated_parsed), tz=timezone.utc)
     except: pass
     return None
+
+# ===== VIDEO FROM DRIVE LINK - LARGE VIDEO, CROP + FULL BLUR + LOGO =====
+def edit_video_from_drive(link, logo="logo.png"):
+    m = re.search(r'/d/([a-zA-Z0-9_-]+)', link)
+    if not m:
+        m = re.search(r'id=([a-zA-Z0-9_-]+)', link)
+    if not m:
+        print("BAD DRIVE LINK - use Drive /file/d/ link")
+        return None
+    file_id = m.group(1)
+    inp = "input_large.mp4"
+    out = "output_edited.mp4"
+    print(f"Downloading large video {file_id}...")
+    subprocess.run(["gdown", f"https://drive.google.com/uc?id={file_id}", "-O", inp], check=True)
+    if not os.path.exists(inp):
+        print("DOWNLOAD FAILED - Set Drive Share to Anyone with link")
+        return None
+    print(f"Downloaded {os.path.getsize(inp)//1024//1024} MB - Editing...")
+    # FFmpeg: crop 9:16 + full blur to hide everything visible + logo top-right
+    if os.path.exists(logo):
+        cmd = ["ffmpeg","-y","-i",inp,"-i",logo,"-filter_complex",
+        "[0:v]crop=ih*9/16:ih,boxblur=8:2,scale=720:1280[bg];"
+        "[0:v]crop=ih*9/16:ih,scale=720:1280[fg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v];"
+        "[1:v]scale=180:-1[logo];[v][logo]overlay=W-w-20:20[outv]",
+        "-map","[outv]","-map","0:a?","-c:v","libx264","-preset","ultrafast","-c:a","aac",out]
+    else:
+        cmd = ["ffmpeg","-y","-i",inp,"-vf","crop=ih*9/16:ih,boxblur=8:2,scale=720:1280","-c:v","libx264","-preset","ultrafast","-c:a","aac",out]
+    subprocess.run(cmd, check=True)
+    print(f"EDITED: {out}")
+    return out
+
+def post_video(path, caption):
+    with open(path, "rb") as f:
+        r = requests.post(f"https://graph.facebook.com/v19.0/{FB_PAGE_ID}/videos", files={"source": f}, data={"description": caption, "access_token": FB_TOKEN}, timeout=900)
+    print(r.text[:500])
+    try: return "id" in r.json()
+    except: return False
+
 def main():
-    print("V4.8 WILL POST - DEBUG + TITLE-ONLY FALLBACK")
+    print("V5.0 NEWS + VIDEO AUTOPOST")
+    # VIDEO MODE - if link is set, do video only and stop
+    video_link = os.getenv("VIDEO_DRIVE_LINK")
+    video_caption = os.getenv("VIDEO_CAPTION", "Kenya's Daily | Video from today. Follow for full coverage. @kenyasdaily")
+    if video_link:
+        print(f"VIDEO MODE: {video_link}")
+        edited = edit_video_from_drive(video_link)
+        if edited:
+            ok = post_video(edited, video_caption)
+            print(f"VIDEO POSTED: {ok}")
+        else:
+            print("VIDEO FAILED")
+        return
     history = set()
     hist_size = 0
     if os.path.exists("posted_history.json"):

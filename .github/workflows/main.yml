@@ -19,21 +19,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Install deps
-        run: pip install feedparser requests Pillow
+        run: pip install feedparser requests Pillow gdown
+
       - name: Sync history BEFORE
         run: |
           git config user.name "kenya-daily-bot"
           git config user.email "bot@kenya.daily"
           git pull --rebase origin main || true
-      - name: Run Bot
+
+      - name: Run Bot - News + Video
         run: python bot.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          VIDEO_DRIVE_LINK: ${{ secrets.VIDEO_DRIVE_LINK }}
+          VIDEO_CAPTION: ${{ secrets.VIDEO_CAPTION }}
+
       - name: Save history
         run: |
           git config user.name "kenya-daily-bot"

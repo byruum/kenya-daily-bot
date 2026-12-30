@@ -1,16 +1,18 @@
-name: Kenya Daily Bot
+name: Kenya Daily Bot V7 Final
 on:
   schedule:
-    # V6 FIX: ONLY 1x per day - 7pm Kenya = 16:00 UTC
-    # 8x per day was killing your reach - Facebook = spam
-    - cron: '0 16 * * *'
+    # V7: 4 PER DAY - MOST RECENT - Spaced out so Facebook doesn't flag spam
+    - cron: '0 5 * * *'   # 8am Kenya
+    - cron: '0 9 * * *'   # 12pm Kenya
+    - cron: '0 13 * * *'  # 4pm Kenya
+    - cron: '0 16 * * *'  # 7pm Kenya
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install feedparser requests Pillow gdown
+          pip install feedparser requests Pillow
 
       - name: Sync history BEFORE
         run: |
@@ -32,14 +34,13 @@ jobs:
           git config user.email "bot@kenya.daily"
           git pull --rebase origin main || true
 
-      - name: Run Bot - News + Video
+      - name: Run Bot - Auto Download + Auto Edit + Auto Post
         run: python bot.py
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          VIDEO_DRIVE_LINK: ${{ secrets.VIDEO_DRIVE_LINK }}
-          VIDEO_CAPTION: ${{ secrets.VIDEO_CAPTION }}
+          # V7: NO Drive links needed - bot downloads from source itself
+          # VIDEO_DRIVE_LINK REMOVED
 
       - name: Save history
         run: |

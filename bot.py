@@ -1,5 +1,5 @@
-# bot.py - Kenya's Daily V8 FINAL - ONE CODE - REAL PHOTO FIX
-import feedparser, json, os, requests, re, html, time, subprocess
+# bot.py - Kenya's Daily V9 FINAL - ONE CODE - ALWAYS POSTS
+import feedparser, json, os, requests, re, html, time, subprocess, random
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
@@ -8,7 +8,6 @@ os.makedirs("images", exist_ok=True)
 FB_PAGE_ID = os.getenv("FB_PAGE_ID")
 FB_TOKEN = os.getenv("FB_PAGE_TOKEN")
 
-# REAL SOURCES FIRST - Google News LAST (Google gives fake logo photo)
 FEEDS = [
     ("https://citizen.digital/feed/", 1),
     ("https://nation.africa/kenya/rss", 1),
@@ -49,36 +48,35 @@ def fix_sentence(s):
 def is_fake_photo(url):
     if not url: return True
     u = url.lower()
-    bad = ["google", "logo", "placeholder", "default", "icon", "gstatic", "news.google", "lh3.google"]
-    return any(b in u for b in bad)
+    return any(b in u for b in ["google", "logo", "placeholder", "default", "icon", "gstatic", "news.google", "lh3.google", "1x1", "pixel"])
 
 def get_feed_image(e):
-    # Try RSS media thumbnail first - this is REAL photo, not Google logo
     try:
-        if e.get("media_content"):
-            for m in e.media_content:
-                if m.get("url") and not is_fake_photo(m["url"]): return m["url"]
-        if e.get("media_thumbnail"):
-            for m in e.media_thumbnail:
-                if m.get("url") and not is_fake_photo(m["url"]): return m["url"]
-        if e.get("links"):
-            for l in e.links:
-                if l.get("type", "").startswith("image") and not is_fake_photo(l.get("href","")):
-                    return l["href"]
-        # Enclosures
-        if e.get("enclosures"):
-            for en in e.enclosures:
-                if en.get("href") and not is_fake_photo(en["href"]): return en["href"]
+        for key in ["media_content", "media_thumbnail", "enclosures"]:
+            items = e.get(key, [])
+            for m in items:
+                u = m.get("url") or m.get("href") or ""
+                if u and not is_fake_photo(u): return u
+        # Also check summary HTML for <img>
+        summ = e.get("summary", "") + e.get("description", "")
+        m = re.search(r'src="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', summ, re.I)
+        if m and not is_fake_photo(m.group(1)): return m.group(1)
     except: pass
     return None
 
 def fetch_article(link):
     try:
-        r = requests.get(link, timeout=20, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        r = requests.get(link, timeout=25, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}, allow_redirects=True)
         page = r.text
         photo = None
+        # og:image
         m = re.search(r'property="og:image"\s+content="([^"]+)"', page)
         if m and not is_fake_photo(m.group(1)): photo = m.group(1)
+        # If og:image fake, try any large jpg in page
+        if not photo:
+            for m2 in re.findall(r'https?://[^"\s]+\.(?:jpg|jpeg|png|webp)[^"\s]*', page):
+                if not is_fake_photo(m2) and "logo" not in m2.lower():
+                    photo = m2; break
         paras = re.findall(r'<p[^>]*>(.*?)</p>', page, re.DOTALL | re.I)
         out = []
         for p in paras:
@@ -90,14 +88,46 @@ def fetch_article(link):
         return out, photo
     except: return [], None
 
+def make_fallback_image(title):
+    # Creates a clean KDaily graphic when no real photo exists - NEVER fails
+    img = Image.new("RGB", (720, 1280), (10, 10, 18))
+    draw = ImageDraw.Draw(img)
+    # Yellow top bar
+    draw.rectangle([0, 0, 720, 90], fill=(255, 215, 0))
+    # Red breaking bar
+    draw.rectangle([0, 90, 720, 160], fill=(200, 20, 20))
+    try:
+        f_big = ImageFont.truetype("DejaVuSans-Bold.ttf", 52)
+        f_med = ImageFont.truetype("DejaVuSans-Bold.ttf", 36)
+        f_small = ImageFont.truetype("DejaVuSans-Bold.ttf", 26)
+    except:
+        f_big = ImageFont.load_default(); f_med = f_big; f_small = f_big
+    draw.text((20, 18), "KDAILY", fill=(0, 0, 0), font=f_big)
+    draw.text((20, 105), "BREAKING  •  KENYA", fill=(255, 255, 255), font=f_small)
+    # Title wrapped
+    words = title[:140].split()
+    lines, cur = [], ""
+    for w in words:
+        if len(cur + " " + w) > 28: lines.append(cur); cur = w
+        else: cur = (cur + " " + w).strip()
+    if cur: lines.append(cur)
+    y = 350
+    for line in lines[:6]:
+        draw.text((30, y), line, fill=(255, 255, 255), font=f_med); y += 55
+    draw.rectangle([30, y+30, 690, y+35], fill=(255, 215, 0))
+    draw.text((30, y+60), "Follow Kenya's Daily", fill=(255, 215, 0), font=f_small)
+    draw.text((30, y+95), "for updates  •  Comment YES or NO", fill=(200, 200, 200), font=f_small)
+    fn = f"images/fallback_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+    img.save(fn, "JPEG", quality=90)
+    return fn
+
 def download_photo(url):
     try:
-        if is_fake_photo(url): print(f"SKIP FAKE PHOTO: {url[:60]}"); return None
+        if is_fake_photo(url): return None
         r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
-        if len(r.content) < 8000: print("PHOTO TOO SMALL - SKIP"); return None
+        if len(r.content) < 8000: return None
         img = Image.open(BytesIO(r.content)).convert("RGB")
-        # Reject tiny logos / square Google icons
-        if img.size[0] < 300 or img.size[1] < 200: print(f"PHOTO TOO SMALL {img.size} - SKIP"); return None
+        if img.size[0] < 300 or img.size[1] < 200: return None
         w,h = img.size
         if w > 1080: img = img.resize((1080, int(h*1080/w)))
         fn = f"images/photo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
@@ -108,7 +138,7 @@ def download_photo(url):
         draw.text((10, 8), "KDaily | Kenya's Daily", fill=(255,255,255), font=f)
         img.save(fn, "JPEG", quality=90)
         return fn
-    except Exception as e: print(f"PHOTO FAIL: {e}"); return None
+    except: return None
 
 def download_video_from_source(article_url):
     try:
@@ -118,13 +148,11 @@ def download_video_from_source(article_url):
         if not m: m = re.search(r'"videoUrl"\s*:\s*"([^"]+\.mp4[^"]*)"', page)
         if not m: m = re.search(r'src="([^"]+\.mp4[^"]*)"', page)
         if not m: print("NO SOURCE VIDEO - will make photo video"); return None
-        video_url = m.group(1).replace("\\/", "/")
-        vr = requests.get(video_url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+        vr = requests.get(m.group(1).replace("\\/", "/"), timeout=60, headers={"User-Agent": "Mozilla/5.0"})
         if len(vr.content) < 100000: return None
         with open("source_video.mp4", "wb") as f: f.write(vr.content)
-        print(f"AUTO DOWNLOADED VIDEO: {len(vr.content)//1024//1024} MB")
         return "source_video.mp4"
-    except Exception as e: print(f"SOURCE DOWNLOAD FAILED: {e}"); return None
+    except: return None
 
 def auto_edit_video(inp):
     out = f"edited_{datetime.now().strftime('%H%M%S')}.mp4"
@@ -142,20 +170,21 @@ def make_video_from_news(photo_path, title):
     try:
         f_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 32)
         f_small = ImageFont.truetype("DejaVuSans-Bold.ttf", 24)
-    except:
-        f_title = ImageFont.load_default(); f_small = f_title
-    draw.rectangle([0, 0, 720, 50], fill=(0, 0, 0))
-    draw.rectangle([0, 1080, 720, 1280], fill=(0, 0, 0))
-    draw.text((20, 10), "KDaily", fill=(255, 215, 0), font=f_small)
-    words = title[:90].split()
-    lines, cur = [], ""
-    for w in words:
-        if len(cur + " " + w) > 30: lines.append(cur); cur = w
-        else: cur = (cur + " " + w).strip()
-    if cur: lines.append(cur)
-    y = 1100
-    for line in lines[:3]:
-        draw.text((20, y), line, fill=(255, 255, 255), font=f_title); y += 40
+    except: f_title = ImageFont.load_default(); f_small = f_title
+    # Only add title bar if this is a real photo, not fallback (fallback already has title)
+    if "fallback" not in photo_path:
+        draw.rectangle([0, 0, 720, 50], fill=(0, 0, 0))
+        draw.rectangle([0, 1080, 720, 1280], fill=(0, 0, 0))
+        draw.text((20, 10), "KDaily", fill=(255, 215, 0), font=f_small)
+        words = title[:90].split()
+        lines, cur = [], ""
+        for w in words:
+            if len(cur + " " + w) > 30: lines.append(cur); cur = w
+            else: cur = (cur + " " + w).strip()
+        if cur: lines.append(cur)
+        y = 1100
+        for line in lines[:3]:
+            draw.text((20, y), line, fill=(255, 255, 255), font=f_title); y += 40
     final_img = f"final_{datetime.now().strftime('%H%M%S')}.jpg"
     img.save(final_img, "JPEG", quality=90)
     out = f"auto_{datetime.now().strftime('%H%M%S')}.mp4"
@@ -193,7 +222,7 @@ def add_engagement(caption, title):
     return caption
 
 def main():
-    print("V8 FINAL - REAL PHOTO FIX")
+    print("V9 FINAL - ALWAYS POSTS")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -217,9 +246,6 @@ def main():
                     e["_priority"] = priority
                     all_items.append(e)
         except Exception as ex: print(f"FEED FAIL {ex}")
-    # Sort: Real sources first, then newest
-    all_items.sort(key=lambda x: (x.get("_priority", 2), x.get("_pub", datetime.min.replace(tzinfo=timezone.utc))), reverse=False)
-    # Actually sort by priority asc, then pub desc - do two-step
     all_items.sort(key=lambda x: x.get("_pub", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     all_items.sort(key=lambda x: x.get("_priority", 2))
     print(f"Found {len(all_items)} most recent in last 24h")
@@ -228,20 +254,14 @@ def main():
         if normalize_title(title) in history: continue
         if len(title) < 15: continue
         paras, photo_url = fetch_article(e.link)
-        # Prefer RSS image if article photo is fake/missing
         feed_img = get_feed_image(e)
         if is_fake_photo(photo_url) and feed_img: photo_url = feed_img
-        if is_fake_photo(photo_url): photo_url = feed_img
-        # Build caption WITHOUT fake filler
         if paras:
-            detail = fix_sentence(paras[0])
-            detail2 = fix_sentence(paras[1]) if len(paras) > 1 else ""
+            detail = fix_sentence(paras[0]); detail2 = fix_sentence(paras[1]) if len(paras) > 1 else ""
             body = f"{fix_sentence(title)}\n\n{detail}\n\n{detail2}".strip()
         else:
-            # No detail scraped - use title only + summary from RSS if exists
             rss_summary = clean_html(e.get("summary", ""))[:300]
-            if len(rss_summary) > 60: body = f"{fix_sentence(title)}\n\n{fix_sentence(rss_summary)}"
-            else: body = fix_sentence(title)
+            body = f"{fix_sentence(title)}\n\n{fix_sentence(rss_summary)}" if len(rss_summary) > 60 else fix_sentence(title)
         caption = add_engagement(body, title)
         pid = None
         src_video = download_video_from_source(e.link)
@@ -250,19 +270,17 @@ def main():
                 edited = auto_edit_video(src_video)
                 if edited: pid = post_reel(edited, caption)
             except Exception as ex: print(f"EDIT SOURCE FAILED: {ex}")
-        if not pid and photo_url:
-            local = download_photo(photo_url)
-            if local:
-                try:
-                    vid = make_video_from_news(local, title)
-                    if vid: pid = post_reel(vid, caption)
-                except Exception as ex: print(f"MAKE VIDEO FAILED: {ex}")
-                if not pid: pid = post_photo(local, caption)
-        # If photo was fake, SKIP this article and try next one with real photo
-        # Don't post text-only with Google logo
-        if not pid and not photo_url:
-            print(f"SKIP - NO REAL PHOTO for: {title[:60]} - trying next")
-            continue
+        local = None
+        if not pid and photo_url: local = download_photo(photo_url)
+        if not pid and not local:
+            print(f"NO REAL PHOTO for: {title[:60]} - using KDaily graphic")
+            local = make_fallback_image(title)
+        if not pid and local:
+            try:
+                vid = make_video_from_news(local, title)
+                if vid: pid = post_reel(vid, caption)
+            except Exception as ex: print(f"MAKE VIDEO FAILED: {ex}")
+            if not pid: pid = post_photo(local, caption)
         if not pid: pid = post_text(caption)
         if pid:
             time.sleep(3)

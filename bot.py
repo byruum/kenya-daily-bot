@@ -1,5 +1,6 @@
-# bot.py - Kenya's Daily V7 FINAL - ONE CODE
+# bot.py - Kenya's Daily V7 FINAL FIXED - ONE CODE
 # AUTO DOWNLOAD FROM SOURCE + AUTO EDIT + AUTO POST - 4 PER DAY - MOST RECENT
+# FIX: No drawtext / No wrap - Text drawn with PIL, 100% reliable on GitHub
 import feedparser, json, os, requests, re, html, time, subprocess
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -106,7 +107,7 @@ def download_video_from_source(article_url):
         print(f"SOURCE DOWNLOAD FAILED: {e}")
         return None
 
-# === AUTO EDIT ===
+# === AUTO EDIT - FIXED: NO DRAWTEXT, NO WRAP ===
 def auto_edit_video(inp):
     out = f"edited_{datetime.now().strftime('%H%M%S')}.mp4"
     if os.path.exists("logo.png"):
@@ -115,16 +116,43 @@ def auto_edit_video(inp):
         "-map","[outv]","-map","0:a?","-c:v","libx264","-preset","veryfast","-c:a","aac",out]
     else:
         cmd = ["ffmpeg","-y","-i",inp,
-        "-vf","crop=ih*9/16:ih,scale=720:1280,drawtext=text='KDaily':fontcolor=white:fontsize=28:box=1:boxcolor=black@0.6:x=w-tw-15:y=15",
+        "-vf","crop=ih*9/16:ih,scale=720:1280",
         "-c:v","libx264","-preset","veryfast","-c:a","aac",out]
     subprocess.run(cmd, check=True)
     return out if os.path.exists(out) else None
 
 def make_video_from_news(photo_path, title):
+    # 1. Draw title on photo with PIL - never fails
+    img = Image.open(photo_path).convert("RGB")
+    img = img.resize((720, 1280))
+    draw = ImageDraw.Draw(img)
+    try:
+        f_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 32)
+        f_small = ImageFont.truetype("DejaVuSans-Bold.ttf", 24)
+    except:
+        f_title = ImageFont.load_default()
+        f_small = f_title
+    draw.rectangle([0, 0, 720, 50], fill=(0, 0, 0))
+    draw.rectangle([0, 1080, 720, 1280], fill=(0, 0, 0))
+    draw.text((20, 10), "KDaily", fill=(255, 215, 0), font=f_small)
+    words = title[:90].split()
+    lines, cur = [], ""
+    for w in words:
+        if len(cur + " " + w) > 30:
+            lines.append(cur); cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur: lines.append(cur)
+    y = 1100
+    for line in lines[:3]:
+        draw.text((20, y), line, fill=(255, 255, 255), font=f_title)
+        y += 40
+    final_img = f"final_{datetime.now().strftime('%H%M%S')}.jpg"
+    img.save(final_img, "JPEG", quality=90)
+    # 2. Simple ffmpeg - only zoom, no text
     out = f"auto_{datetime.now().strftime('%H%M%S')}.mp4"
-    safe = title[:60].replace("'", "").replace('"', '').replace(":", "")
-    cmd = ["ffmpeg","-y","-loop","1","-i",photo_path,
-        "-vf", f"scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,zoompan=z='min(zoom+0.0015,1.2)':d=450:s=720x1280:fps=30,drawtext=text='{safe}':fontcolor=white:fontsize=30:box=1:boxcolor=black@0.7:x=20:y=h-th-140:wrap=1,drawtext=text='KDaily':fontcolor=yellow:fontsize=24:box=1:boxcolor=black@0.6:x=20:y=20",
+    cmd = ["ffmpeg","-y","-loop","1","-i",final_img,
+        "-vf","scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,zoompan=z='min(zoom+0.0015,1.2)':d=450:s=720x1280:fps=30",
         "-t","15","-c:v","libx264","-pix_fmt","yuv420p", out]
     subprocess.run(cmd, check=True)
     return out if os.path.exists(out) else None
@@ -167,7 +195,7 @@ def add_engagement(caption, title):
 
 # === MAIN - ONE RUN = 1 POST. 4 RUNS = 4 POSTS PER DAY ===
 def main():
-    print("V7 FINAL - AUTO DOWNLOAD + AUTO EDIT + AUTO POST")
+    print("V7 FINAL FIXED - AUTO DOWNLOAD + AUTO EDIT + AUTO POST")
     history = set()
     if os.path.exists("posted_history.json"):
         try:
@@ -202,19 +230,20 @@ def main():
         detail2 = fix_sentence(paras[1]) if len(paras) > 1 else ""
         caption = add_engagement(f"{fix_sentence(title)}\n\n{detail}\n\n{detail2}".strip(), title)
         pid = None
-        # 1. TRY AUTO DOWNLOAD VIDEO FROM SOURCE
         src_video = download_video_from_source(e.link)
         if src_video:
-            edited = auto_edit_video(src_video)
-            if edited: pid = post_reel(edited, caption)
-        # 2. FALLBACK: AUTO CREATE VIDEO FROM PHOTO
+            try:
+                edited = auto_edit_video(src_video)
+                if edited: pid = post_reel(edited, caption)
+            except Exception as ex: print(f"EDIT SOURCE FAILED: {ex}")
         if not pid and photo_url:
             local = download_photo(photo_url)
             if local:
-                vid = make_video_from_news(local, title)
-                if vid: pid = post_reel(vid, caption)
+                try:
+                    vid = make_video_from_news(local, title)
+                    if vid: pid = post_reel(vid, caption)
+                except Exception as ex: print(f"MAKE VIDEO FAILED: {ex}")
                 if not pid: pid = post_photo(local, caption)
-        # 3. FALLBACK: TEXT ONLY
         if not pid: pid = post_text(caption)
         if pid:
             time.sleep(3)
